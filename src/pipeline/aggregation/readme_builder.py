@@ -1,6 +1,9 @@
-"""Long-form Markdown manual written to the repository root on each full pipeline run."""
+"""Long-form Markdown software guide, written to ``docs/SOFTWARE_GUIDE.md`` on each full pipeline run."""
 
 from __future__ import annotations
+
+import re
+from pathlib import Path
 
 from src.physics import GRADIENT_SCALES_KPC, IONIZATION_FRACTIONS
 from src.pipeline.constants import (
@@ -32,9 +35,8 @@ def build_readme_manual() -> str:
             "This repository implements a batch pipeline that fuses **SPARC** kinematics, **NED** coordinates, "
             "**Planck** polarization (HEALPix, memmap), and an **MHD magnetic-pressure** test of the "
             "**acceleration gap** per galaxy. Scientific motivation and equations are in "
-            "[`docs/theory/EG_MODEL_THEORY_EN.md`](docs/theory/EG_MODEL_THEORY_EN.md) (PT: "
-            "[`EG_MODEL_THEORY_PT.md`](docs/theory/EG_MODEL_THEORY_PT.md)); limitations of the ansatz "
-            "are summarized in Section 5 of those theory files. For how to read pipeline outputs, see "
+            "[`docs/theory/EG_MODEL_THEORY_EN.md`](docs/theory/EG_MODEL_THEORY_EN.md); limitations of the ansatz "
+            "are summarized in Section 5 of that file. For how to read pipeline outputs, see "
             "[`docs/results_interpretation/`](docs/results_interpretation/) (narratives and data guides). "
             "Theory files are not overwritten by runs.",
             "",
@@ -97,12 +99,11 @@ def build_readme_manual() -> str:
             "Every `python src/main.py` invocation runs **both** phases in order: (1) **Discovery census** on the "
             f"full `--galaxies` target set (`f_ion = 1.0`, physical Planck pixel scale, four `{RESULTS_STEP_DISCOVERY_DIRNAME}/*.csv` "
             "files), then (2) **automatic pre-filter** (galaxies with blocking Discovery audits `fail_lat`, "
-            "`fail_skipped_physics`, or `fail_ned_resolution` skip the grid), then (3) **9-scenario grid search** "
+            "`fail_skipped_physics`, or `fail_ned_resolution` skip the grid), then (3) **scenario sensitivity grid** (headline fixed a priori, see below) "
             "and full validation artefacts only for galaxies that passed the pre-filter, (4) **Phase 3 population Analysis** "
             "markdown, (5) **publication figures**, and (6) **supreme-cohort 3D PNG + Museum HTML** when PyVista is available. "
             "The console ends with one summary block. Column semantics: "
-            "[`docs/results_interpretation/Data_Interpretation_Guide_EN.md`](docs/results_interpretation/Data_Interpretation_Guide_EN.md) "
-            "and [`Data_Interpretation_Guide_PT.md`](docs/results_interpretation/Data_Interpretation_Guide_PT.md).",
+            "[`docs/results_interpretation/Data_Interpretation_Guide_EN.md`](docs/results_interpretation/Data_Interpretation_Guide_EN.md).",
             "",
             "```bash",
             "conda activate dark-matter   # or: conda run -n dark-matter --no-capture-output python ...",
@@ -164,7 +165,7 @@ def build_readme_manual() -> str:
             "their difference is **`acceleration_gap`**. The engine estimates an MHD-style **magnetic pressure** "
             "acceleration `magnetic_pressure_acceleration` (not single-particle `q v × B`). See "
             "[`docs/theory/EG_MODEL_THEORY_EN.md`](docs/theory/EG_MODEL_THEORY_EN.md) §2 (the MHD bridge) and §3 "
-            "(mathematical implementation; PT mirror: [`EG_MODEL_THEORY_PT.md`](docs/theory/EG_MODEL_THEORY_PT.md)).",
+            "(mathematical implementation).",
             "",
             "Core formulas in code:",
             "",
@@ -186,11 +187,60 @@ def build_readme_manual() -> str:
             "Hubble stage `T` from the JSON maps to `morphology_class`. "
             "Photometric LSB uses `SBdisk_solLum_pc2 < 100` (solar luminosities per pc²) for evidence filtering.",
             "",
-            "## Grid search",
+            "## Scenario grid (sensitivity only)",
             "",
-            f"Nine scenarios: `scenario_gradient_scale_kpc` ∈ {{{scales}}} kpc, "
-            f"`scenario_ionization_fraction` ∈ {{{ions}}}. "
-            "Among **reliable** scenarios, the best minimizes `|log10(theoretical_gap_coverage_ratio)|` toward unity.",
+            f"Scenarios: `scenario_gradient_scale_kpc` ∈ {{{scales}}} kpc × "
+            f"`scenario_ionization_fraction` ∈ {{{ions}}}. The ionization knob is fixed at 1.0 (total gas: ions and "
+            "neutrals are collisionally coupled far faster than an orbit). The headline never depends on the grid: "
+            "it uses the **physical** Δx (pixel separation × distance), and the reference row is chosen before "
+            "looking at results (`select_reference_scenario`). The scenario Δx survives only as the "
+            "`scenario_dx_gap_coverage_ratio` sensitivity column. Earlier versions kept the cell closest to unity; "
+            "that tuned the answer and was removed.",
+            "",
+            "## Sign convention",
+            "",
+            "Magnetic accelerations are stored outward-positive (`a_B = -∇u_B/ρ`); the kinematic gap is the extra "
+            "**inward** acceleration needed. `theoretical_gap_coverage_ratio` is signed: `(-⟨a_B⟩_edge)/⟨gap⟩_edge`. "
+            "Negative values mean the magnetic force pushes outward and widens the gap. "
+            "`theoretical_gap_coverage_ratio_abs` keeps the old magnitude-only number for comparison.",
+            "",
+            "## Resolved-field test (radio synchrotron) — the primary test",
+            "",
+            "The Planck path cannot measure the target galaxy: its ~5′ beam projected at SPARC distances is "
+            "usually wider than the disk (`fail_beam_unresolved`), its |B| scale is fixed by the CMB anchor "
+            "(`warn_b_anchored`) and it yields one gradient per galaxy (`warn_single_gradient`, no Pearson). "
+            "The resolved-field test uses published radio-synchrotron equipartition profiles B_tot(r) instead:",
+            "",
+            "```bash",
+            "python -m src.resolved_field                    # every galaxy in sources/radio_synchrotron/b_field_profiles.csv",
+            "python -m src.resolved_field --galaxies NGC6946 # one galaxy",
+            "```",
+            "",
+            "Outputs under `results/resolved_field/`: `resolved_field_summary.csv`, `resolved_field_report.md` and "
+            "`galaxies/<NAME>_<ref>_<kind>_resolved_field.csv`. Each profile gets the signed coverage "
+            "`(-med(a_B)_edge)/med(gap)_edge` (medians over the outer 20% of usable shells) for three geometries "
+            "(pressure only; ordered azimuthal field with hoop tension; isotropic tangled field), a p16/p84 band "
+            "from the published B errors, and the Pearson shape test when enough shells overlap. Density is the "
+            "total gas density; the field is never extrapolated outside the radio range; nothing is fitted. "
+            "A profile whose edge gap is not positive (baryons already explain the rotation there) is flagged "
+            "`fail_no_positive_gap` and gets no ratio. SPARC disk and bulge velocities are rescaled from "
+            "Υ = 1 to Υ_disk = 0.5, Υ_bulge = 0.7 (Lelli et al. 2016) before V_bar is built.",
+            "",
+            "## Required-field test (inverse) — how much of the gap a field could explain",
+            "",
+            "```bash",
+            "python -m src.required_field                    # every SPARC galaxy",
+            "python -m src.required_field --galaxies NGC3198 # one galaxy",
+            "python -m src.required_field --regular-ratio 0.39 --output-dir results/required_field_ratio039  # sensitivity",
+            "```",
+            "",
+            "For each rotation curve: the weakest purely azimuthal field that would close the gap "
+            "(theory §5.9), the Alfvén speed it would need, and the share of the gap that a measured "
+            "field explains (inside the radio range, and in the outer disk with the field held constant "
+            "or decaying at its measured scale length). Each share is given for the total field, for the regular "
+            "(Faraday-rotation) part only (B_reg/B_tot from `sources/radio_synchrotron/regular_field_ratios.csv`), "
+            "and for the regular part plus the pressure of the tangled rest. Outputs under `results/required_field/`: "
+            "`required_field_summary.csv` and `required_field_report.md`.",
             "",
             "## Outputs (under `results/`)",
             "",
@@ -221,9 +271,8 @@ def build_readme_manual() -> str:
             f"Galaxies with `validation_is_reliable == True` start under `{GALAXY_ANALYSIS_TIER_RELIABLE_DIRNAME}/`; "
             f"those that appear in `{VALIDATION_SCIENTIFIC_EVIDENCE_REPORT_FILENAME}` are then moved to `{GALAXY_ANALYSIS_TIER_SCIENTIFIC_EVIDENCE_DIRNAME}/` "
             f"(same artefacts). All other grid entrants use `{GALAXY_ANALYSIS_TIER_NOT_RELIABLE_DIRNAME}/` (CSV+JSON only in normal runs — no per-galaxy PNG pass).",
-            "- column semantics: this README (Outputs section) is the operational dictionary; "
-            "the physics behind each column is in [`docs/theory/EG_MODEL_THEORY_EN.md`](docs/theory/EG_MODEL_THEORY_EN.md) §3 "
-            "(PT: [`EG_MODEL_THEORY_PT.md`](docs/theory/EG_MODEL_THEORY_PT.md))",
+            "- column semantics: this guide (Outputs section) is the operational dictionary; "
+            "the physics behind each column is in [`docs/theory/EG_MODEL_THEORY_EN.md`](docs/theory/EG_MODEL_THEORY_EN.md) §3",
             "",
             "## Reliability audit (`audit_flags`)",
             "",
@@ -234,11 +283,15 @@ def build_readme_manual() -> str:
             "`fail_lat` (foreground latitude), `fail_reliable_fraction` (too few shells survived the per-shell "
             "outlier gate), `fail_density_clamped` (gas-density floor dominates), `fail_stellar` (stellar gravity "
             "dominates), `fail_skipped_physics` (engine could not produce a_B), `fail_inclination` (galaxy "
-            "inclination too low), `fail_calibration` (Stokes reference fell back to the emergency value). "
+            "inclination too low), `fail_calibration` (Stokes reference fell back to the emergency value), "
+            "`fail_beam_unresolved` (Planck beam wider than the disk: the Stokes signal is Milky Way foreground), "
+            "`fail_no_physical_dx` (no physical gradient scale; the scenario knob cannot carry the headline). "
             "Non-blocking warnings: `warn_b_band` (inferred `|B|` outside the 0.1–100 µG plausibility band), "
             "`warn_no_pa` (no curated position angle — engine fell back to the axisymmetric gradient), "
             "`warn_pure_pressure` (irregular / BCD morphology — magnetic-tension toy collapses to zero), "
-            "`warn_btfr_outlier` (galaxy lies more than 0.5 dex from the McGaugh+2012 BTFR ridge). "
+            "`warn_btfr_outlier` (galaxy lies more than 0.5 dex from the McGaugh+2012 BTFR ridge), "
+            "`warn_b_anchored` (|B| scale fixed by the CMB anchor, so the µG band is not evaluated), "
+            "`warn_single_gradient` (one gradient per galaxy, so no Pearson shape test). "
             "Per-scenario CSV rows expose a derived `is_reliable` boolean; the galaxy-level inventory uses "
             "`validation_is_reliable` (see `validation_all.csv` in `step_validation/`); Discovery census rows use "
             "`discovery_is_reliable`. In all cases `audit_flags` is the source of truth.",
@@ -257,3 +310,30 @@ def build_readme_manual() -> str:
             "Planck-heavy tests require **healpy** in the environment.",
         ]
     )
+
+
+SOFTWARE_GUIDE_RELATIVE_PATH = Path("docs") / "SOFTWARE_GUIDE.md"
+
+
+def _relink_for_docs_folder(markdown: str) -> str:
+    """Rewrite repo-root-relative link targets so they resolve from ``docs/``."""
+
+    def fix(match: re.Match[str]) -> str:
+        target = match.group(1)
+        if target.startswith(("http://", "https://", "#", "../")):
+            return match.group(0)
+        if target.startswith("docs/"):
+            return f"]({target[len('docs/'):]})"
+        return f"](../{target})"
+
+    return re.sub(r"\]\(([^)]+)\)", fix, markdown)
+
+
+def build_software_guide() -> str:
+    """
+    The operator guide written to ``docs/SOFTWARE_GUIDE.md`` on every run.
+
+    The repository ``README.md`` is a hand-written overview of the science and conclusions; runs
+    never overwrite it.
+    """
+    return _relink_for_docs_folder(build_readme_manual())

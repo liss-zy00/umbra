@@ -1,0 +1,14 @@
+# Regular (Faraday-rotation, large-scale) vs total (equipartition) magnetic field strengths.
+# Only B_reg derived from Faraday rotation counts: the "ordered" field from polarized intensity
+# includes anisotropic turbulent field and is larger. One row per galaxy; b_reg_ug is a
+# representative value over the radial range given. Used by `python -m src.required_field`.
+# Excluded: NGC 6946 B_reg ~8 uG (Beck 2007, arXiv:0705.4163 sec. 3.7) is an equipartition ordered
+# field only checked against the RM amplitude; M31 Fletcher 2004 (Van Eck 2015 Table 2: 4.6-5.2 uG)
+# is superseded by Beck & Berkhuijsen 2025 (ratio would be ~0.7; see README sensitivity).
+galaxy,b_reg_ug,b_tot_ug,r_min_kpc,r_max_kpc,method,reference,location
+M31,2.0,6.3,8,12,Faraday rotation of M31 emission 3.6/6.2 cm,Beck & Berkhuijsen 2025 arXiv:2507.07719,Table 1 and torus average (B_reg 2.0+-0.5; B_tot 6.3+-0.2)
+M33,2.5,6.4,0,7.5,Faraday rotation 3.6/6.2/20 cm,Tabatabaei et al. 2008 arXiv:0809.0419,Sect. 4.3 (B_reg 2.5+-1.0; B_tot 6.4+-0.5); per ring 1.4 (1-3 kpc) and 0.6 (3-5 kpc)
+M51,2.15,20,2.4,7.2,RM and polarization-angle fit 3/6/18/20 cm,Fletcher et al. 2011 arXiv:1001.5230,Sect. 6 (rings 1.4/1.7/2.7/2.8 uG; B_tot 15-25); mean of rings
+IC342,0.5,15,,,Faraday rotation (Effelsberg),Beck 2015 arXiv:1502.05439,abstract ("regular field of only about 0.5 muG"; total "typically 15")
+NGC1097,1.47,13,1.25,5,Faraday mode fit (m=0 only; Beck 2005),Van Eck et al. 2015 arXiv:1411.1386,Table 2 (B0 1.4/1.1/1.9; B_tot 13); m=0 only so a lower bound
+NGC1365,0.8,9,2.6,14.9,Faraday mode fit (m=0 only; Beck 2005),Van Eck et al. 2015 arXiv:1411.1386,Table 2 (B0 0.4-1.2; B_tot 9); m=0 only so a lower bound

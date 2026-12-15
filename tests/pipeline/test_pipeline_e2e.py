@@ -270,12 +270,13 @@ def test_pipeline_e2e_blocking_discovery_audit_skips_grid(
     mock_ned_success,
 ):
     """LATFAIL carries a blocking Discovery audit: row in ``discovery_all.csv`` but no grid."""
-    import src.pipeline.runner as rnr
+    # ``process_galaxy_discovery`` is looked up in ``workflows`` (moved out of ``runner``).
+    import src.pipeline.workflows as wf
 
     from src.config.thresholds import AUDIT_CODES
 
     pytest.importorskip("healpy")
-    orig = rnr.process_galaxy_discovery
+    orig = wf.process_galaxy_discovery
 
     def wrapped(deps, file_path: Path):
         row = orig(deps, file_path)
@@ -287,7 +288,7 @@ def test_pipeline_e2e_blocking_discovery_audit_skips_grid(
             row["discovery_is_reliable"] = False
         return row
 
-    monkeypatch.setattr(rnr, "process_galaxy_discovery", wrapped)
+    monkeypatch.setattr(wf, "process_galaxy_discovery", wrapped)
     monkeypatch.setattr(sys, "argv", ["pytest", "--galaxies", "SYN001", "LATFAIL"])
     args = parse_args()
     run_pipeline_with_root(minimal_two_galaxies, args)

@@ -86,3 +86,13 @@ for _e2e_name in E2E_AUDIT_CONTROL_GALAXIES:
             f"E2E_AUDIT_CONTROL_GALAXIES entry {_e2e_name!r} must be listed in DEFAULT_CONTROL_GALAXIES"
         )
 del _e2e_name
+
+# Radio-synchrotron (radially resolved) magnetic-field path — see ``src/pipeline/resolved_field_runner.py``.
+RADIO_FIELD_PROFILES_CSV = Path("sources") / "radio_synchrotron" / "b_field_profiles.csv"
+RESULTS_RESOLVED_FIELD_DIRNAME = "resolved_field"
+RESOLVED_FIELD_SUMMARY_FILENAME = "resolved_field_summary.csv"
+RESOLVED_FIELD_REPORT_FILENAME = "resolved_field_report.md"
+RESULTS_REQUIRED_FIELD_DIRNAME = "required_field"
+REQUIRED_FIELD_SUMMARY_FILENAME = "required_field_summary.csv"
+REQUIRED_FIELD_REPORT_FILENAME = "required_field_report.md"
+REGULAR_FIELD_RATIOS_CSV = Path("sources") / "radio_synchrotron" / "regular_field_ratios.csv"

@@ -18,6 +18,18 @@ the reliability checks. ``is_reliable`` is the derived signal ``len(audit_flags)
 
     * ``warn_unknown_morphology`` — SPARC morphology bucket missing or ``Unclassified`` (tension toy may be ambiguous).
     * ``warn_stokes_neighbor_imputed_center`` — only central Stokes amplitude was finite; neighbour mean copied from centre.
+    * ``fail_no_physical_dx`` — no physical Δx; the scenario knob may not carry a reliable headline.
+    * ``fail_beam_unresolved`` (galaxy level) — Planck beam wider than the disk; Stokes trace the foreground.
+    * ``warn_b_anchored`` — |B| scale fixed by the CMB anchor; the µG band is not a test (``warn_b_band`` suppressed).
+    * ``warn_single_gradient`` — one gradient per galaxy; Pearson shape test not reported.
+
+Sign convention
+---------------
+Magnetic accelerations are stored **outward-positive** (``a_B = -∇u_B/ρ``); the kinematic gap is the
+extra **inward** acceleration required. ``theoretical_gap_coverage_ratio`` is therefore signed:
+``(-⟨a_B⟩_edge) / ⟨gap⟩_edge``. A negative value means the magnetic force pushes outward and makes
+the gap larger; it can never count as coverage. ``theoretical_gap_coverage_ratio_abs`` keeps the old
+magnitude-only number for comparison.
 
 The audit is **per scenario**. The galaxy-level audit (in ``galaxy_processor``) inherits the
 best-scenario flags and adds galaxy-only codes (``fail_inclination``, ``fail_calibration``).
@@ -54,6 +66,10 @@ AUDIT_FLAG_WARN_PURE_PRESSURE_GEOMETRY = AUDIT_CODES.WARN_PURE_PRESSURE_GEOMETRY
 AUDIT_FLAG_WARN_BTFR_OUTLIER = AUDIT_CODES.WARN_BTFR_OUTLIER
 AUDIT_FLAG_WARN_UNKNOWN_MORPHOLOGY = AUDIT_CODES.WARN_UNKNOWN_MORPHOLOGY
 AUDIT_FLAG_WARN_STOKES_NEIGHBOR_IMPUTED = AUDIT_CODES.WARN_STOKES_NEIGHBOR_IMPUTED_FROM_CENTER
+AUDIT_FLAG_FAIL_BEAM_UNRESOLVED = AUDIT_CODES.FAIL_BEAM_UNRESOLVED
+AUDIT_FLAG_FAIL_NO_PHYSICAL_DX = AUDIT_CODES.FAIL_NO_PHYSICAL_DX
+AUDIT_FLAG_WARN_B_ANCHORED = AUDIT_CODES.WARN_B_AMPLITUDE_ANCHORED
+AUDIT_FLAG_WARN_SINGLE_GRADIENT = AUDIT_CODES.WARN_SINGLE_GRADIENT
 
 ALL_AUDIT_FLAG_CODES = (
     AUDIT_FLAG_FAIL_LATITUDE,
@@ -70,7 +86,31 @@ ALL_AUDIT_FLAG_CODES = (
     AUDIT_FLAG_WARN_BTFR_OUTLIER,
     AUDIT_FLAG_WARN_UNKNOWN_MORPHOLOGY,
     AUDIT_FLAG_WARN_STOKES_NEIGHBOR_IMPUTED,
+    AUDIT_FLAG_FAIL_BEAM_UNRESOLVED,
+    AUDIT_FLAG_FAIL_NO_PHYSICAL_DX,
+    AUDIT_FLAG_WARN_B_ANCHORED,
+    AUDIT_FLAG_WARN_SINGLE_GRADIENT,
 )
+
+
+def signed_coverage_ratio(
+    mean_outward_magnetic_acceleration: float | None,
+    mean_inward_gap: float | None,
+) -> float:
+    """
+    Signed share of the inward gap supplied by an outward-positive magnetic acceleration.
+
+    ``+1`` closes the gap; ``0`` contributes nothing; negative values mean the magnetic force
+    points outward and *widens* the gap (a magnetic pressure that falls with radius does this).
+    """
+    if mean_outward_magnetic_acceleration is None or mean_inward_gap is None:
+        return float("nan")
+    gap = float(mean_inward_gap)
+    mag = float(mean_outward_magnetic_acceleration)
+    if not np.isfinite(gap) or gap == 0.0 or not np.isfinite(mag):
+        return float("nan")
+    return float(-mag / gap)
+
 
 
 def _is_blocking_flag(code: str) -> bool:
@@ -96,6 +136,7 @@ def aggregate_galaxy_audit_flags(
     calibration_status: str,
     suboptimal_calibration_status: str,
     ned_unresolved: bool = False,
+    beam_unresolved: bool = False,
 ) -> tuple[list[str], list[str], bool]:
     """
     Compose the galaxy-level audit-flag list from the best scenario plus galaxy-only gates.
@@ -110,6 +151,9 @@ def aggregate_galaxy_audit_flags(
       emergency value and any inferred :math:`B` is therefore non-measured).
     * :data:`AUDIT_FLAG_FAIL_NED_RESOLUTION` when ``ned_unresolved`` is ``True`` (no NED/SIMBAD
       coordinates for the catalogue label).
+    * :data:`AUDIT_FLAG_FAIL_BEAM_UNRESOLVED` when ``beam_unresolved`` is ``True`` (the Planck beam
+      at the galaxy distance spans fewer than ``MIN_PLANCK_BEAMS_ACROSS_DISK`` disk diameters, so the
+      Stokes amplitudes measure Milky Way foreground rather than the target).
 
     Parameters
     ----------
@@ -137,6 +181,8 @@ def aggregate_galaxy_audit_flags(
         galaxy_flags.append(AUDIT_FLAG_FAIL_CALIBRATION)
     if ned_unresolved and AUDIT_FLAG_FAIL_NED_RESOLUTION not in galaxy_flags:
         galaxy_flags.append(AUDIT_FLAG_FAIL_NED_RESOLUTION)
+    if beam_unresolved and AUDIT_FLAG_FAIL_BEAM_UNRESOLVED not in galaxy_flags:
+        galaxy_flags.append(AUDIT_FLAG_FAIL_BEAM_UNRESOLVED)
     blocking = blocking_flags(galaxy_flags)
     return galaxy_flags, blocking, len(blocking) == 0
 
@@ -154,17 +200,35 @@ def metrics_for_successful_physics(
     engine_audit_flags: list[str] | tuple[str, ...] | None = None,
     required_density_for_match_median: float | None = None,
     resolution_correction_factor_k: float | None = None,
+    radial_shape_resolved: bool = False,
 ) -> dict[str, Any]:
     reliable_measurement = scenario_df["reliable_measurement"].to_numpy(dtype=bool)
     reliable_gap = scenario_df["acceleration_gap"].to_numpy(dtype=float)[reliable_measurement]
     reliable_mag = scenario_df["magnetic_pressure_acceleration"].to_numpy(dtype=float)[reliable_measurement]
-    pearson = pearson_correlation_coefficient(reliable_gap, reliable_mag)
+    # Inward-positive magnetic acceleration, comparable term by term with the inward gap.
+    reliable_mag_inward = -reliable_mag
+    # The Pearson shape test only means something when B(r) itself is measured along the radius.
+    # With one gradient per galaxy the a_B profile is const/ρ_gas(r) and the correlation would
+    # compare the gas density with the gap, not the field (problem 3).
+    pearson = (
+        pearson_correlation_coefficient(reliable_gap, reliable_mag_inward)
+        if radial_shape_resolved
+        else None
+    )
     mean_mag_edge = edge_radial_mean(scenario_df["magnetic_pressure_acceleration"])
-    theoretical_gap_coverage_ratio = (
+    theoretical_gap_coverage_ratio = signed_coverage_ratio(mean_mag_edge, mean_acceleration_gap_edge)
+    theoretical_gap_coverage_ratio_abs = (
         abs(mean_mag_edge) / abs(mean_acceleration_gap_edge)
         if (mean_acceleration_gap_edge not in (None, 0) and mean_mag_edge is not None)
         else np.nan
     )
+    if "magnetic_pressure_acceleration_scenario_dx" in scenario_df.columns:
+        scenario_dx_gap_coverage_ratio = signed_coverage_ratio(
+            edge_radial_mean(scenario_df["magnetic_pressure_acceleration_scenario_dx"]),
+            mean_acceleration_gap_edge,
+        )
+    else:
+        scenario_dx_gap_coverage_ratio = np.nan
     dark_matter_equivalent_percentage = (
         theoretical_gap_coverage_ratio * 100.0 if np.isfinite(theoretical_gap_coverage_ratio) else np.nan
     )
@@ -174,10 +238,8 @@ def metrics_for_successful_physics(
     # much the toy spiral geometry inflates / depresses the coverage.
     if "accel_full_lorentz_m_s2" in scenario_df.columns:
         mean_full_lorentz_edge = edge_radial_mean(scenario_df["accel_full_lorentz_m_s2"])
-        theoretical_gap_coverage_ratio_full_lorentz = (
-            abs(mean_full_lorentz_edge) / abs(mean_acceleration_gap_edge)
-            if (mean_acceleration_gap_edge not in (None, 0) and mean_full_lorentz_edge is not None)
-            else np.nan
+        theoretical_gap_coverage_ratio_full_lorentz = signed_coverage_ratio(
+            mean_full_lorentz_edge, mean_acceleration_gap_edge
         )
     else:
         theoretical_gap_coverage_ratio_full_lorentz = np.nan
@@ -304,7 +366,12 @@ def metrics_for_successful_physics(
         audit_flags.append(AUDIT_FLAG_FAIL_DENSITY_CLAMPED)
     if not stellar_dominance_audit_passed:
         audit_flags.append(AUDIT_FLAG_FAIL_STELLAR)
-    if (
+    # An anchored |B| sits in the µG band by construction; reporting "in band" would read as a test
+    # that passed (problem 2). The band is only evaluated for measured fields.
+    b_amplitude_anchored = AUDIT_FLAG_WARN_B_ANCHORED in (engine_audit_flags or ())
+    if b_amplitude_anchored:
+        magnetic_field_within_band = None
+    elif (
         magnetic_field_microgauss_median is not None
         and not magnetic_field_within_band
     ):
@@ -331,8 +398,10 @@ def metrics_for_successful_physics(
                 float(resolution_correction_factor_k),
             )
         )
+    # Signed: a shell counts only when the magnetic force points inward and supplies at least
+    # half of the gap there.
     explained_fraction = (
-        float(np.mean(np.abs(reliable_mag) >= RELIABILITY_CUTS.EXPLAINED_GAP_HALF_FACTOR * np.abs(reliable_gap)))
+        float(np.mean(reliable_mag_inward >= RELIABILITY_CUTS.EXPLAINED_GAP_HALF_FACTOR * reliable_gap))
         if reliable_gap.size > 0
         else 0.0
     )
@@ -345,6 +414,8 @@ def metrics_for_successful_physics(
         "mean_magnetic_pressure_acceleration_edge": mean_mag_edge,
         "theoretical_gap_coverage_ratio": theoretical_gap_coverage_ratio,
         "theoretical_gap_coverage_ratio_full_lorentz": theoretical_gap_coverage_ratio_full_lorentz,
+        "theoretical_gap_coverage_ratio_abs": theoretical_gap_coverage_ratio_abs,
+        "scenario_dx_gap_coverage_ratio": scenario_dx_gap_coverage_ratio,
         "accel_pressure_only_m_s2": accel_pressure_only_median,
         "accel_full_lorentz_m_s2": accel_full_lorentz_median,
         "dark_matter_equivalent_percentage": dark_matter_equivalent_percentage,
@@ -365,7 +436,9 @@ def metrics_for_successful_physics(
         "stellar_dominance_audit_passed": stellar_dominance_audit_passed,
         "rar_median_abs_residual_dex": rar_median_abs_residual_dex,
         "magnetic_field_microgauss_median": magnetic_field_microgauss_median,
-        "magnetic_field_within_plausibility_band": bool(magnetic_field_within_band),
+        "magnetic_field_within_plausibility_band": (
+            None if magnetic_field_within_band is None else bool(magnetic_field_within_band)
+        ),
         "plasma_beta_thermal_median": plasma_beta_median,
         "plasma_beta_below_unity_fraction": plasma_beta_below_unity_fraction,
         "magnetic_dominance_flag": bool(magnetic_dominance_flag),
@@ -417,6 +490,8 @@ def metrics_for_skipped_physics(
         "mean_magnetic_pressure_acceleration_edge": None,
         "theoretical_gap_coverage_ratio": np.nan,
         "theoretical_gap_coverage_ratio_full_lorentz": np.nan,
+        "theoretical_gap_coverage_ratio_abs": np.nan,
+        "scenario_dx_gap_coverage_ratio": np.nan,
         "accel_pressure_only_m_s2": None,
         "accel_full_lorentz_m_s2": None,
         "dark_matter_equivalent_percentage": np.nan,

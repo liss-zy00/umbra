@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 import pandas as pd
 
 from src.config.thresholds import AUDIT_CODES, CALIBRATION_STATUS_OPTIMAL, CALIBRATION_STATUS_SUBOPTIMAL
@@ -267,6 +268,10 @@ def test_audit_flag_aliases_match_centralised_audit_codes():
         AUDIT_CODES.WARN_BTFR_OUTLIER,
         AUDIT_CODES.WARN_UNKNOWN_MORPHOLOGY,
         AUDIT_CODES.WARN_STOKES_NEIGHBOR_IMPUTED_FROM_CENTER,
+        AUDIT_CODES.FAIL_BEAM_UNRESOLVED,
+        AUDIT_CODES.FAIL_NO_PHYSICAL_DX,
+        AUDIT_CODES.WARN_B_AMPLITUDE_ANCHORED,
+        AUDIT_CODES.WARN_SINGLE_GRADIENT,
     }
 
 
@@ -448,3 +453,86 @@ def test_aggregate_galaxy_audit_flags_appends_ned_unresolved():
     assert flags == [AUDIT_FLAG_FAIL_NED_RESOLUTION]
     assert blocking == [AUDIT_FLAG_FAIL_NED_RESOLUTION]
     assert ok is False
+
+
+# --- Problems 2-4 of the 14/12 review: sign, shape test, anchored |B| ---------------------------
+
+def _metrics_df(outward_mag: np.ndarray, gap: np.ndarray) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "acceleration_gap": np.asarray(gap, dtype=float),
+            "magnetic_pressure_acceleration": np.asarray(outward_mag, dtype=float),
+            "reliable_measurement": np.ones(len(gap), dtype=bool),
+            "magnetic_field_microgauss": np.full(len(gap), 3.0),
+        }
+    )
+
+
+def _run_metrics(df: pd.DataFrame, **kwargs):
+    return metrics_for_successful_physics(
+        galaxy_name="G",
+        scenario_name="s",
+        gradient_scale_kpc=0.1,
+        ionization_fraction=1.0,
+        scenario_df=df,
+        mean_acceleration_gap_edge=float(np.mean(df["acceleration_gap"])),
+        galactic_latitude_degrees=60.0,
+        morphology_class="Sd",
+        **kwargs,
+    )
+
+
+def test_outward_magnetic_push_gives_negative_coverage():
+    # Pressure falling outward pushes the gas outward: it widens the gap, never covers it.
+    gap = np.full(5, 1e-10)
+    m = _run_metrics(_metrics_df(np.full(5, 1e-10), gap))
+    assert m["theoretical_gap_coverage_ratio"] == pytest.approx(-1.0)
+    assert m["theoretical_gap_coverage_ratio_abs"] == pytest.approx(1.0)
+    assert m["explained_fraction"] == 0.0
+    assert m["_increment_success"] is False
+
+
+def test_inward_magnetic_pull_gives_positive_coverage():
+    gap = np.full(5, 1e-10)
+    m = _run_metrics(_metrics_df(np.full(5, -5e-11), gap))
+    assert m["theoretical_gap_coverage_ratio"] == pytest.approx(0.5)
+    assert m["explained_fraction"] == 1.0
+
+
+def test_pearson_only_reported_for_resolved_profiles():
+    gap = np.linspace(1e-10, 2e-10, 6)
+    df = _metrics_df(-0.5 * gap, gap)
+    assert _run_metrics(df)["pearson_correlation"] is None
+    resolved = _run_metrics(df, radial_shape_resolved=True)["pearson_correlation"]
+    assert resolved == pytest.approx(1.0)
+
+
+def test_anchored_field_is_not_scored_against_the_plausibility_band():
+    gap = np.full(5, 1e-10)
+    df = _metrics_df(np.full(5, -1e-11), gap)
+    df["magnetic_field_microgauss"] = 1.0e4  # far outside the band
+    anchored = _run_metrics(df, engine_audit_flags=[AUDIT_CODES.WARN_B_AMPLITUDE_ANCHORED])
+    assert anchored["magnetic_field_within_plausibility_band"] is None
+    assert AUDIT_FLAG_WARN_B_BAND not in anchored["audit_flags"]
+    measured = _run_metrics(df)
+    assert measured["magnetic_field_within_plausibility_band"] is False
+    assert AUDIT_FLAG_WARN_B_BAND in measured["audit_flags"]
+
+
+def test_no_physical_dx_blocks_reliability():
+    gap = np.full(5, 1e-10)
+    m = _run_metrics(_metrics_df(np.full(5, -1e-10), gap), engine_audit_flags=[AUDIT_CODES.FAIL_NO_PHYSICAL_DX])
+    assert m["is_reliable"] is False
+    assert AUDIT_CODES.FAIL_NO_PHYSICAL_DX in m["reliability_failure_codes"]
+
+
+def test_unresolved_planck_beam_blocks_the_galaxy():
+    flags, blocking, ok = aggregate_galaxy_audit_flags(
+        scenario_audit_flags=[],
+        inclination_quality_passed=True,
+        calibration_status=CALIBRATION_STATUS_OPTIMAL,
+        suboptimal_calibration_status=CALIBRATION_STATUS_SUBOPTIMAL,
+        beam_unresolved=True,
+    )
+    assert ok is False
+    assert AUDIT_CODES.FAIL_BEAM_UNRESOLVED in blocking

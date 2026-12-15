@@ -22,7 +22,7 @@ from src.config.thresholds import (
 
 
 _FALLBACK_CALIBRATION_NOTE = (
-    "Nota: Resultados baseados em calibração padrão por falha na leitura da mediana local."
+    "Note: results use the default calibration because the local median could not be read."
 )
 
 

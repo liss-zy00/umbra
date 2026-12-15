@@ -66,7 +66,7 @@ from src.pipeline.workflows import (
     run_physics_workflow,
     run_visualization_workflow,
 )
-from src.pipeline.aggregation.readme_builder import build_readme_manual
+from src.pipeline.aggregation.readme_builder import SOFTWARE_GUIDE_RELATIVE_PATH, build_software_guide
 from src.providers import SparcMorphologyProvider
 from src.reporting.galaxy_log import format_rule_banner
 
@@ -188,7 +188,6 @@ def _short_pipeline_closing_lines(
         stat_line_2 = f"{left2.ljust(left_w)}  |  {right2}"
 
     doc_detail_lines = [
-        "docs/results_interpretation/Data_Interpretation_Guide_PT.md",
         "docs/results_interpretation/Data_Interpretation_Guide_EN.md",
     ]
 
@@ -245,7 +244,7 @@ def run_pipeline(
     emit_logs = bool(getattr(args, "logs", False))
     tqdm_on = not emit_logs
 
-    readme_path = root / "README.md"
+    readme_path = root / SOFTWARE_GUIDE_RELATIVE_PATH
 
     if bool(getattr(args, "viz_only", False)):
         ui.emit(pipeline_session_start_block())
@@ -258,7 +257,7 @@ def run_pipeline(
             plot_names,
             tqdm_on=tqdm_on,
         )
-        readme_path.write_text(build_readme_manual(), encoding="utf-8")
+        readme_path.write_text(build_software_guide(), encoding="utf-8")
         tail = [viz_note] if viz_note else []
         ui.print_final_summary(
             [
@@ -320,7 +319,7 @@ def run_pipeline(
             tqdm_on=tqdm_on,
         )
 
-    readme_path.write_text(build_readme_manual(), encoding="utf-8")
+    readme_path.write_text(build_software_guide(), encoding="utf-8")
 
     summary_lines = _short_pipeline_closing_lines(
         discovery_only=False,

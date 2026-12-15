@@ -1,4 +1,4 @@
-"""Pick the preferred (scale, ionization) scenario from per-galaxy metrics."""
+"""Pick the reference scenario row for the per-galaxy headline (fixed a priori, never by fit)."""
 
 from __future__ import annotations
 
@@ -6,47 +6,31 @@ from typing import Any
 
 import numpy as np
 
-from src.config.thresholds import RELIABILITY_CUTS
+from src.physics import IONIZATION_FRACTIONS
 
 
-def _log_distance_to_unity(value: float) -> float:
-    return abs(
-        np.log10(
-            max(
-                float(value),
-                RELIABILITY_CUTS.BEST_SCENARIO_LOG_FLOOR,
-            )
-        )
-    )
-
-
-def select_best_scenario(all_scenario_metrics: list[dict[str, Any]]) -> dict[str, Any]:
+def select_reference_scenario(all_scenario_metrics: list[dict[str, Any]]) -> dict[str, Any]:
     """
-    Among metrics marked ``is_reliable`` with finite positive ``calibrated_convergence_ratio``,
-    minimize ``|log10(max(ratio, floor))|`` so the beam-corrected required density tracks the WIM
-    anchor (Planck dilution discounted via ``k``).
+    Return the scenario row that carries the headline, chosen **before** looking at results.
 
-    Falls back to reliable scenarios with finite ``theoretical_gap_coverage_ratio`` (legacy gap
-    amplitude screen), then to the first grid cell.
+    Earlier versions minimised ``|log10(ratio)|`` over the (Δx, f_ion) grid, i.e. they kept the
+    knob setting that landed closest to unity. Nine tries per galaxy with the best one kept
+    inflates apparent agreement (problem 5 of the 14/12 review). The headline now uses the
+    physical Δx and the total gas density, so it no longer depends on the grid; the grid rows
+    differ only in the ``scenario_dx_gap_coverage_ratio`` sensitivity column.
+
+    The reference is the first row whose ionization fraction equals the fixed physical value
+    (``IONIZATION_FRACTIONS[0]`` = 1.0); otherwise the first row.
     """
-    valid_calibrated = [
-        m
-        for m in all_scenario_metrics
-        if m["is_reliable"]
-        and np.isfinite(float(m.get("calibrated_convergence_ratio", float("nan"))))
-        and float(m["calibrated_convergence_ratio"]) > 0.0
-    ]
-    if valid_calibrated:
-        return min(valid_calibrated, key=lambda m: _log_distance_to_unity(float(m["calibrated_convergence_ratio"])))
-
-    valid_gap = [
-        m
-        for m in all_scenario_metrics
-        if m["is_reliable"] and np.isfinite(m["theoretical_gap_coverage_ratio"])
-    ]
-    if valid_gap:
-        return min(
-            valid_gap,
-            key=lambda m: _log_distance_to_unity(float(m["theoretical_gap_coverage_ratio"])),
-        )
+    if not all_scenario_metrics:
+        raise ValueError("No scenario metrics to select from.")
+    reference_ion = float(IONIZATION_FRACTIONS[0])
+    for metrics in all_scenario_metrics:
+        ion = metrics.get("ionization_fraction")
+        if ion is not None and np.isclose(float(ion), reference_ion):
+            return metrics
     return all_scenario_metrics[0]
+
+
+# Backwards-compatible name: callers and notebooks imported ``select_best_scenario``.
+select_best_scenario = select_reference_scenario

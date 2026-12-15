@@ -286,6 +286,7 @@ def build_consistency_audit_markdown(
         parts.append(
             "- μG plausibility band: "
             + ", ".join(f"`{k}` = {v}" for k, v in band_counts.items())
+            + " (`None` = not evaluated: a CMB-anchored |B| sits in the band by construction)"
         )
 
     # Failure-mode breakdown — a frequency table of every audit code emitted across the run.

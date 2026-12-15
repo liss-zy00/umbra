@@ -26,7 +26,7 @@ def test_narrative_contains_key_sections():
     assert "Notable systems" in md
     assert "CamB" in md
     # OPTIMAL status must NOT trigger the fallback warning.
-    assert "calibração padrão" not in md
+    assert "default calibration" not in md
 
 
 def test_narrative_does_not_spotlight_individual_galaxies():
@@ -52,5 +52,5 @@ def test_narrative_emits_fallback_warning_when_calibration_suboptimal():
         }
     ]
     md = NarrativeGenerator.generate_evidence_markdown(reliable_rows)
-    assert "Resultados baseados em calibração padrão" in md
-    assert "falha na leitura da mediana local" in md
+    assert "results use the default calibration" in md
+    assert "local median could not be read" in md

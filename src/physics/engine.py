@@ -22,9 +22,16 @@ originate from the CMB.
 
 Gradient-scale caveat
 ---------------------
-Sky neighbors from HEALPix probe ~arcminute scales on the map, while ``scenario_gradient_scale_kpc``
-sets **Δx** in the disk (50–500 pc). Mixing these scales is a deliberate exploratory shortcut;
-results should be interpreted with strong caution (flagged in ``unreliable_reason`` when noise dominates).
+The headline ``magnetic_pressure_acceleration`` uses the **physical** Δx (HEALPix neighbour separation ×
+distance). ``scenario_gradient_scale_kpc`` (50–500 pc) only feeds the sensitivity column
+``magnetic_pressure_acceleration_scenario_dx``; without a physical Δx the engine emits the blocking
+``fail_no_physical_dx``.
+
+Scope of the Planck path
+------------------------
+One centre/neighbour contrast per galaxy (``warn_single_gradient``) and an anchored |B|
+(``warn_b_anchored``): this path cannot measure the field of the target galaxy. The radially resolved
+test lives in :mod:`src.physics.resolved_field` and :mod:`src.pipeline.resolved_field_runner`.
 """
 
 from typing import Any, Iterator
@@ -247,6 +254,7 @@ class PhysicsEngine:
             out["stokes_amp_neighbors_mean"] = np.nan
             out["magnetic_pressure_acceleration"] = np.nan
             out["magnetic_pressure_acceleration_physical_dx"] = np.nan
+            out["magnetic_pressure_acceleration_scenario_dx"] = np.nan
             out["accel_pressure_only_m_s2"] = np.nan
             out["accel_full_lorentz_m_s2"] = np.nan
             out["tension_acceleration_m_s2"] = np.nan
@@ -408,6 +416,25 @@ class PhysicsEngine:
                 magnetic_pressure_acceleration, np.nan, dtype=float
             )
 
+        # Headline a_B uses the *physical* gradient scale (pixel separation x distance). The
+        # scenario-grid dx survives only as a sensitivity column: picking the dx that lands closest
+        # to unity would tune the answer (problem 5 of the 14/12 review).
+        magnetic_pressure_acceleration_scenario_dx = np.asarray(
+            magnetic_pressure_acceleration, dtype=float
+        ).copy()
+        if np.isfinite(physical_gradient_scale_m) and physical_gradient_scale_m > 0:
+            magnetic_pressure_acceleration = np.asarray(
+                magnetic_pressure_acceleration_physical_dx, dtype=float
+            ).copy()
+            headline_pressure_gradient = float(physical_pressure_gradient)
+        else:
+            engine_audit_flags.append(AUDIT_CODES.FAIL_NO_PHYSICAL_DX)
+            headline_pressure_gradient = float(magnetic_pressure_gradient)
+        # Planck Stokes give one centre/neighbour contrast per galaxy and a |B| whose scale is set
+        # by the CMB anchor: neither the amplitude nor the radial shape is measured (problems 2-3).
+        engine_audit_flags.append(AUDIT_CODES.WARN_B_AMPLITUDE_ANCHORED)
+        engine_audit_flags.append(AUDIT_CODES.WARN_SINGLE_GRADIENT)
+
         radius_m_arr = df["radius_m"].to_numpy(dtype=float)
         if morphology_class is not None and not supports_logarithmic_spiral(morphology_class):
             tension_acceleration = np.zeros_like(radius_m_arr, dtype=float)
@@ -448,7 +475,8 @@ class PhysicsEngine:
         df["magnetic_energy_density_center"] = magnetic_energy_density_center
         df["magnetic_energy_density_neighbors"] = magnetic_energy_density_neighbors
         df["delta_magnetic_energy_density"] = delta_magnetic_energy_density
-        df["magnetic_pressure_gradient"] = magnetic_pressure_gradient
+        df["magnetic_pressure_gradient"] = headline_pressure_gradient
+        df["scenario_pressure_gradient"] = magnetic_pressure_gradient
         df["physical_pressure_gradient"] = physical_pressure_gradient
         df["scenario_gradient_scale_kpc"] = scenario_gradient_scale_kpc
         df["scenario_gradient_scale_m"] = float(scenario_gradient_scale_m)
@@ -459,6 +487,7 @@ class PhysicsEngine:
         df["scenario_ionization_fraction"] = scenario_ionization_fraction
         df["magnetic_pressure_acceleration"] = magnetic_pressure_acceleration
         df["magnetic_pressure_acceleration_physical_dx"] = magnetic_pressure_acceleration_physical_dx
+        df["magnetic_pressure_acceleration_scenario_dx"] = magnetic_pressure_acceleration_scenario_dx
         df["accel_pressure_only_m_s2"] = accel_pressure_only
         df["accel_full_lorentz_m_s2"] = accel_full_lorentz
         df["tension_acceleration_m_s2"] = tension_acceleration
@@ -538,7 +567,8 @@ class PhysicsEngine:
             "magnetic_field_within_plausibility_band": bool(magnetic_field_in_band),
             "magnetic_energy_density": magnetic_energy_density,
             "delta_magnetic_energy_density": delta_magnetic_energy_density,
-            "magnetic_pressure_gradient": magnetic_pressure_gradient,
+            "magnetic_pressure_gradient": headline_pressure_gradient,
+            "scenario_pressure_gradient": magnetic_pressure_gradient,
             "scenario_gradient_scale_kpc": scenario_gradient_scale_kpc,
             "scenario_gradient_scale_m": float(scenario_gradient_scale_m),
             "physical_gradient_scale_kpc": (

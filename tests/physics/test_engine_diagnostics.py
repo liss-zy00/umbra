@@ -110,11 +110,32 @@ def test_lorentz_force_physical_dx_column_is_finite_when_separation_provided():
     assert "magnetic_pressure_acceleration_physical_dx" in out.columns
     physical_arr = out["magnetic_pressure_acceleration_physical_dx"].to_numpy(dtype=float)
     assert np.all(np.isfinite(physical_arr))
-    # The two accelerations must differ by exactly the ratio of the two Δx values.
-    standard_arr = out["magnetic_pressure_acceleration"].to_numpy(dtype=float)
-    ratio = physical_arr / standard_arr
-    assert np.allclose(ratio, 0.1 / 5.0, rtol=1e-12)
+    # The headline column now IS the physical-Δx column (problem 5: the scenario knob may not
+    # carry the headline); the scenario-Δx column differs by exactly the ratio of the two Δx.
+    headline_arr = out["magnetic_pressure_acceleration"].to_numpy(dtype=float)
+    assert np.allclose(headline_arr, physical_arr, rtol=1e-12)
+    scenario_arr = out["magnetic_pressure_acceleration_scenario_dx"].to_numpy(dtype=float)
+    assert np.allclose(physical_arr / scenario_arr, 0.1 / 5.0, rtol=1e-12)
     assert summary["physical_gradient_scale_kpc"] == 5.0
+    assert "fail_no_physical_dx" not in summary["audit_flags"]
+    assert "warn_b_anchored" in summary["audit_flags"]
+    assert "warn_single_gradient" in summary["audit_flags"]
+
+
+def test_missing_physical_dx_blocks_the_headline():
+    df = _base_df()
+    g = Galaxy(name="NoPhysDx", rotation_dataframe=df)
+    eng = PhysicsEngine(g)
+    eng.calculate_force_gap()
+    summary = eng.calculate_magnetic_pressure_acceleration(
+        stokes_amp_center=2e-4,
+        stokes_amp_neighbors_mean=1e-4,
+        scenario_gradient_scale_kpc=0.1,
+        scenario_ionization_fraction=1.0,
+        stokes_amp_reference=1e-4,
+        physical_neighbor_separation_kpc=None,
+    )
+    assert "fail_no_physical_dx" in summary["audit_flags"]
 
 
 def test_engine_summary_exposes_new_refinement_keys():

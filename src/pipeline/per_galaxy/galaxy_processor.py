@@ -32,7 +32,8 @@ from src.pipeline.per_galaxy.metrics_builder import (
     aggregate_galaxy_audit_flags,
 )
 from src.pipeline.per_galaxy.scenario_grid_runner import run_scenario_grid
-from src.pipeline.per_galaxy.scenario_selector import select_best_scenario
+from src.pipeline.per_galaxy.scenario_selector import select_reference_scenario
+from src.physics.diagnostics.resolution import beam_physical_size_kpc
 from src.providers.planck import PlanckProvider, resolve_stokes_amp_reference
 from src.providers.sparc import SparcMorphologyProvider, SparcProvider
 from src.providers.ned import NedProvider, raw_status_to_ned_status
@@ -276,7 +277,7 @@ def process_sparc_file(deps: PipelineDependencies, state: MutablePipelineState, 
         physical_neighbor_separation_kpc=physical_neighbor_separation_kpc,
     )
 
-    best = select_best_scenario(all_scenario_metrics)
+    best = select_reference_scenario(all_scenario_metrics)
     best_scale = float(best["gradient_scale_kpc"])
     best_ion = float(best["ionization_fraction"])
     best_name = str(best["scenario_name"])
@@ -352,6 +353,27 @@ def process_sparc_file(deps: PipelineDependencies, state: MutablePipelineState, 
     n_points_stellar_dominated = int(best_lorentz_summary.get("n_points_stellar_dominated", 0) or 0)
     stellar_dominated_fraction = float(best_lorentz_summary.get("stellar_dominated_fraction", 0.0) or 0.0)
 
+    # Problem-1 gate: compare the Planck beam footprint at the galaxy distance with the disk.
+    # When the beam is wider than the disk, the Stokes amplitudes in the central pixel and its
+    # neighbours are dominated by Milky Way dust along the line of sight, not by the target.
+    beam_size_kpc = beam_physical_size_kpc(distance_mpc=galaxy.distance_mpc)
+    radius_kpc_arr = base_dataframe["radius_kpc"].to_numpy(dtype=float) if "radius_kpc" in base_dataframe.columns else np.array([])
+    radius_kpc_arr = radius_kpc_arr[np.isfinite(radius_kpc_arr)]
+    disk_diameter_kpc = (
+        float(RELIABILITY_CUTS.GALAXY_DIAMETER_FROM_RMAX_MULTIPLIER) * float(np.max(radius_kpc_arr))
+        if radius_kpc_arr.size > 0
+        else float("nan")
+    )
+    beams_across_disk = (
+        disk_diameter_kpc / beam_size_kpc
+        if np.isfinite(disk_diameter_kpc) and np.isfinite(beam_size_kpc) and beam_size_kpc > 0
+        else float("nan")
+    )
+    beam_unresolved = not (
+        np.isfinite(beams_across_disk)
+        and beams_across_disk >= float(RELIABILITY_CUTS.MIN_PLANCK_BEAMS_ACROSS_DISK)
+    )
+
     # Inclination-quality flag: face-on systems (i below the configured floor) make the
     # systematic V_obs / sin(i) propagation unstable.
     inclination_quality_passed = (
@@ -419,6 +441,7 @@ def process_sparc_file(deps: PipelineDependencies, state: MutablePipelineState, 
         calibration_status=calibration_status,
         suboptimal_calibration_status=CALIBRATION_STATUS_SUBOPTIMAL,
         ned_unresolved=ned_unresolved,
+        beam_unresolved=beam_unresolved,
     )
 
     # Append the per-galaxy BTFR outlier flag (warning-only — does NOT block reliability;
@@ -464,7 +487,10 @@ def process_sparc_file(deps: PipelineDependencies, state: MutablePipelineState, 
         else:
             reliability_note = "Reliable for synthesis (no blocking audit gates; audit_flags empty)."
 
-    if (
+    if np.isfinite(best_ratio_value) and best_ratio_value < 0:
+        # Signed coverage: the magnetic force points outward and widens the gap.
+        physical_interpretation = "Magnetic force opposes the required inward acceleration"
+    elif (
         np.isfinite(best_ratio_value)
         and RELIABILITY_CUTS.PHYSICAL_INTERPRETATION_STRONG_MIN
         <= best_ratio_value
@@ -592,6 +618,13 @@ def process_sparc_file(deps: PipelineDependencies, state: MutablePipelineState, 
             "alfven_velocity_median_kms": best_lorentz_summary.get("alfven_velocity_median_kms"),
             "thermal_temperature_assumed_K": float(ASTROPHYSICAL_DEFAULTS.PLASMA_THERMAL_TEMPERATURE_K),
         },
+        "beam_resolution_audit": {
+            "planck_beam_fwhm_kpc": beam_size_kpc if np.isfinite(beam_size_kpc) else None,
+            "disk_diameter_kpc": disk_diameter_kpc if np.isfinite(disk_diameter_kpc) else None,
+            "beams_across_disk": beams_across_disk if np.isfinite(beams_across_disk) else None,
+            "min_beams_across_disk": float(RELIABILITY_CUTS.MIN_PLANCK_BEAMS_ACROSS_DISK),
+            "beam_unresolved": bool(beam_unresolved),
+        },
         "gradient_scale_audit": {
             "scenario_gradient_scale_kpc": best_scale,
             "physical_neighbor_separation_kpc": physical_neighbor_separation_kpc,
@@ -610,6 +643,8 @@ def process_sparc_file(deps: PipelineDependencies, state: MutablePipelineState, 
             "scenario_ionization_fraction": best_ion,
             "theoretical_gap_coverage_ratio": best.get("theoretical_gap_coverage_ratio"),
             "theoretical_gap_coverage_ratio_full_lorentz": theoretical_gap_coverage_ratio_full_lorentz,
+            "theoretical_gap_coverage_ratio_abs": best.get("theoretical_gap_coverage_ratio_abs"),
+            "scenario_dx_gap_coverage_ratio": best.get("scenario_dx_gap_coverage_ratio"),
             "accel_pressure_only_m_s2": accel_pressure_only_m_s2,
             "accel_full_lorentz_m_s2": accel_full_lorentz_m_s2,
             "pearson_correlation": best.get("pearson_correlation"),

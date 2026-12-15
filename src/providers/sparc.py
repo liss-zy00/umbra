@@ -39,6 +39,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from src.config.thresholds import ASTROPHYSICAL_DEFAULTS
+
 DISTANCE_PATTERN = re.compile(r"Distance\s*=\s*([0-9]+(?:\.[0-9]+)?)\s*Mpc", re.IGNORECASE)
 FLOAT_TOKEN_PATTERN = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 
@@ -100,6 +102,17 @@ class SparcProvider:
         df = pd.DataFrame(
             rows,
             columns=["radius_kpc", "observed_velocity_kms", "gas_velocity_kms", "disk_velocity_kms", "bulge_velocity_kms"],
+        )
+
+        # The SPARC rotmod tables give V_disk and V_bulge for a stellar mass-to-light ratio of 1.
+        # Rescale to the SPARC 3.6 µm convention (Υ_disk = 0.5, Υ_bulge = 0.7; V ∝ √Υ). Without
+        # this, stars are twice as heavy as SPARC assumes, V_bar overshoots V_obs inside the
+        # optical disk and the kinematic gap comes out too small or negative.
+        df["disk_velocity_upsilon1_kms"] = df["disk_velocity_kms"]
+        df["bulge_velocity_upsilon1_kms"] = df["bulge_velocity_kms"]
+        df["disk_velocity_kms"] = df["disk_velocity_kms"] * np.sqrt(ASTROPHYSICAL_DEFAULTS.STELLAR_MASS_TO_LIGHT_3P6UM)
+        df["bulge_velocity_kms"] = df["bulge_velocity_kms"] * np.sqrt(
+            ASTROPHYSICAL_DEFAULTS.STELLAR_MASS_TO_LIGHT_BULGE_3P6UM
         )
 
         # PHYSICS EXPLANATION: Baryonic Velocity (Newtonian gravity linear addition)

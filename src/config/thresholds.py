@@ -63,8 +63,13 @@ class AstrophysicalDefaults:
     SHELL_THICKNESS_FRACTION_OF_RMAX: float
     SHELL_THICKNESS_CLIP_MIN_KPC: float
     SHELL_THICKNESS_CLIP_MAX_KPC: float
-    # Scenario grid (gradient scale in kpc × effective ionized fraction).
+    # Scenario grid (gradient scale in kpc × inertial mass fraction). Since the problem-5 fix the
+    # grid is a **sensitivity sweep only**: the headline uses the physical Δx (pixel separation ×
+    # distance) and the total gas density, never the knob that lands closest to unity.
     GRADIENT_SCALES_KPC: tuple[float, ...]
+    # Fraction of the gas density that carries the Lorentz force. Fixed at 1.0: in the ISM, ions
+    # and neutrals are collisionally coupled on timescales (≲1 Myr) far shorter than an orbit
+    # (~100 Myr), so the whole gas column is accelerated, not only the ionized fraction.
     IONIZATION_FRACTIONS: tuple[float, ...]
     # Radial Acceleration Relation (McGaugh+2016) acceleration scale a0 in m/s².
     RAR_A0_M_S2: float
@@ -98,6 +103,9 @@ class AstrophysicalDefaults:
     # Spitzer 3.6 µm mass-to-light ratio (solar units) used to convert ``L36_1e9solLum``
     # to ``M_star``. 0.5 is the canonical value adopted by SPARC (Lelli+2016, Schombert+2014).
     STELLAR_MASS_TO_LIGHT_3P6UM: float
+    # Bulge mass-to-light at 3.6 µm (SPARC convention, Lelli+2016: Υ_disk = 0.5, Υ_bulge = 0.7).
+    # The rotmod files list V_disk and V_bulge for Υ = 1; the provider rescales them by √Υ.
+    STELLAR_MASS_TO_LIGHT_BULGE_3P6UM: float
     # Helium correction factor applied to the catalogued HI mass to obtain the cold-gas
     # contribution to the BTFR baryonic mass. ``M_gas = 1.33 · M_HI`` (helium fraction 0.25).
     HELIUM_CORRECTION_FACTOR_HI_TO_GAS: float
@@ -113,7 +121,7 @@ ASTROPHYSICAL_DEFAULTS: Final[AstrophysicalDefaults] = AstrophysicalDefaults(
     SHELL_THICKNESS_CLIP_MIN_KPC=float(np.float64(0.2)),
     SHELL_THICKNESS_CLIP_MAX_KPC=float(np.float64(2.0)),
     GRADIENT_SCALES_KPC=(float(np.float64(0.05)), float(np.float64(0.1)), float(np.float64(0.5))),
-    IONIZATION_FRACTIONS=(float(np.float64(0.001)), float(np.float64(0.01)), float(np.float64(0.1))),
+    IONIZATION_FRACTIONS=(float(np.float64(1.0)),),
     RAR_A0_M_S2=float(np.float64(1.2e-10)),
     PLASMA_THERMAL_TEMPERATURE_K=float(np.float64(1.0e4)),
     PROTON_MASS_KG=float(const.m_p.to_value(astropy_u.kg)),
@@ -126,6 +134,7 @@ ASTROPHYSICAL_DEFAULTS: Final[AstrophysicalDefaults] = AstrophysicalDefaults(
     BTFR_RIDGE_INTERCEPT=float(np.float64(1.99)),
     BTFR_OUTLIER_THRESHOLD_DEX=float(np.float64(0.5)),
     STELLAR_MASS_TO_LIGHT_3P6UM=float(np.float64(0.5)),
+    STELLAR_MASS_TO_LIGHT_BULGE_3P6UM=float(np.float64(0.7)),
     HELIUM_CORRECTION_FACTOR_HI_TO_GAS=float(np.float64(1.33)),
     WIM_REFERENCE_DENSITY_KG_M3=float(np.float64(1.0e-27)),
 )
@@ -222,6 +231,18 @@ class AuditCodes:
     WARN_UNKNOWN_MORPHOLOGY: str
     # Only the central Stokes amplitude was finite; neighbour mean was imputed equal to centre.
     WARN_STOKES_NEIGHBOR_IMPUTED_FROM_CENTER: str
+    # Problem 1: the Planck beam projected at the galaxy distance is wider than the disk, so the
+    # Stokes amplitudes trace Milky Way foreground dust, not the target galaxy.
+    FAIL_BEAM_UNRESOLVED: str
+    # Problem 5: no physical Δx (distance or pixel separation missing); the scenario knob is
+    # never allowed to drive a reliable headline.
+    FAIL_NO_PHYSICAL_DX: str
+    # Problem 2: |B| comes from the CMB anchor × S/median(S); its µG scale is set by construction,
+    # so the plausibility band is not a test for this source.
+    WARN_B_AMPLITUDE_ANCHORED: str
+    # Problem 3: a single gradient per galaxy; the a_B radial profile only follows 1/ρ_gas, so the
+    # shape (Pearson) test is not available for this source.
+    WARN_SINGLE_GRADIENT: str
 
 
 AUDIT_CODES: Final[AuditCodes] = AuditCodes(
@@ -239,6 +260,10 @@ AUDIT_CODES: Final[AuditCodes] = AuditCodes(
     WARN_BTFR_OUTLIER="warn_btfr_outlier",
     WARN_UNKNOWN_MORPHOLOGY="warn_unknown_morphology",
     WARN_STOKES_NEIGHBOR_IMPUTED_FROM_CENTER="warn_stokes_neighbor_imputed_center",
+    FAIL_BEAM_UNRESOLVED="fail_beam_unresolved",
+    FAIL_NO_PHYSICAL_DX="fail_no_physical_dx",
+    WARN_B_AMPLITUDE_ANCHORED="warn_b_anchored",
+    WARN_SINGLE_GRADIENT="warn_single_gradient",
 )
 
 # One-line English prose for CSV ``note`` / ``reliability_note`` when a blocking ``fail_*`` gate fires.
@@ -251,6 +276,8 @@ AUDIT_BLOCKING_NOTE_EN: Final[dict[str, str]] = {
     "fail_inclination": "Inclination below the pipeline floor; V_obs/sin(i) deprojection is unstable.",
     "fail_calibration": "Stokes Q/U calibration used the suboptimal or fallback reference level.",
     "fail_ned_resolution": "NED/SIMBAD did not resolve coordinates for this label; sky position is unknown.",
+    "fail_beam_unresolved": "Planck beam at this distance is wider than the disk; the Stokes signal traces Milky Way foreground, not the galaxy.",
+    "fail_no_physical_dx": "No physical gradient scale (distance x pixel separation); the exploratory scenario dx cannot carry the headline.",
 }
 
 # One-line English prose for CSV ``note`` / ``reliability_note`` when only non-blocking ``warn_*``
@@ -262,6 +289,8 @@ AUDIT_WARN_NOTE_EN: Final[dict[str, str]] = {
     "warn_btfr_outlier": "Baryonic Tully–Fisher residual exceeds 0.5 dex from the McGaugh+2012 ridge; kinematic mass scaling may be atypical for this system.",
     "warn_unknown_morphology": "Morphology bucket missing or Unclassified; spiral-tension assumptions may not apply.",
     "warn_stokes_neighbor_imputed_center": "Only the central Stokes amplitude was finite on the neighbour ring; neighbour mean was copied from the centre (noisier gradient estimate).",
+    "warn_b_anchored": "|B| is set by the CMB anchor times S/median(S); its microgauss scale is fixed by construction, so the plausibility band is not a test.",
+    "warn_single_gradient": "One magnetic gradient per galaxy: the a_B profile only follows 1/rho_gas, so the radial shape (Pearson) test is not available.",
 }
 
 
@@ -345,6 +374,9 @@ class ReliabilityCuts:
     # ``|a_B|`` to the WIM-anchored "honest" diagnostic curve, clip ``ρ_req`` relative to
     # ``ρ_WIM`` so the plot stays finite without hiding physically large requirements.
     HONEST_ACCEL_RHO_REQ_RELATIVE_FLOOR: float
+    # Problem-1 gate: the disk diameter (``GALAXY_DIAMETER_FROM_RMAX_MULTIPLIER × r_max``) must span
+    # at least this many Planck beam FWHMs; otherwise ``fail_beam_unresolved`` blocks reliability.
+    MIN_PLANCK_BEAMS_ACROSS_DISK: float
 
 
 RELIABILITY_CUTS: Final[ReliabilityCuts] = ReliabilityCuts(
@@ -383,6 +415,48 @@ RELIABILITY_CUTS: Final[ReliabilityCuts] = ReliabilityCuts(
     SUPREME_CALIBRATED_CONVERGENCE_RATIO_MAX=float(np.float64(10.0)),
     GALAXY_DIAMETER_FROM_RMAX_MULTIPLIER=float(np.float64(2.0)),
     HONEST_ACCEL_RHO_REQ_RELATIVE_FLOOR=float(np.float64(1.0e-30)),
+    MIN_PLANCK_BEAMS_ACROSS_DISK=float(np.float64(2.0)),
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedFieldDefaults:
+    """Policy for the radio-synchrotron (radially resolved) magnetic-field path."""
+
+    # Minimum rotation-curve shells inside the measured B(r) range before any metric is reported.
+    MIN_SHELLS_IN_FIELD_RANGE: int
+    # Minimum shells for the Pearson shape test between inward a_B and the kinematic gap.
+    MIN_SHELLS_FOR_SHAPE_TEST: int
+    # Outer fraction of the overlap range used for the edge mean (same convention as the Planck path).
+    EDGE_FRACTION: float
+
+
+RESOLVED_FIELD: Final[ResolvedFieldDefaults] = ResolvedFieldDefaults(
+    MIN_SHELLS_IN_FIELD_RANGE=int(3),
+    MIN_SHELLS_FOR_SHAPE_TEST=int(4),
+    EDGE_FRACTION=float(np.float64(0.2)),
+)
+
+
+@dataclass(frozen=True, slots=True)
+class RequiredFieldDefaults:
+    """Policy for the inverse test (weakest field that would close the gap)."""
+
+    # Half-thickness of the gas layer for the slab density. 1 kpc is generous for outer HI disks
+    # (inner disks are ~0.1-0.3 kpc; flaring reaches ~1 kpc at 20-30 kpc): a thicker layer means
+    # less dense gas and a weaker required field, so this choice favours the hypothesis.
+    GAS_HALF_THICKNESS_KPC: float
+    # The "outer disk" starts at this fraction of the last measured radius.
+    OUTER_DISK_START_FRACTION: float
+    # HI velocity dispersion: interstellar fields sit near equipartition with turbulence,
+    # v_A ≈ σ (6-12 km/s in nearby disks). Used as the yardstick for the required Alfvén speed.
+    TURBULENT_DISPERSION_KMS: float
+
+
+REQUIRED_FIELD: Final[RequiredFieldDefaults] = RequiredFieldDefaults(
+    GAS_HALF_THICKNESS_KPC=float(np.float64(1.0)),
+    OUTER_DISK_START_FRACTION=float(np.float64(0.5)),
+    TURBULENT_DISPERSION_KMS=float(np.float64(10.0)),
 )
 
 
