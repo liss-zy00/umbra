@@ -1,5 +1,12 @@
 # Data interpretation guide (E-G pipeline)
 
+> **Superseded (December 2026).** This document was written for the first version of the
+> pipeline: a Planck-only magnetic field, the magnitude ratio `|a_B|/|Δa|` and an ionisation-fraction
+> grid. A review in December 2026 found that the Planck beam is wider than the target disks (so
+> that path measures the Milky Way), fixed five further problems, and added two tests that use
+> fields measured in the galaxies themselves. The current method, numbers and conclusions are in
+> the [README](../../README.md). This file is kept for the record and is no longer maintained.
+
 ## Purpose
 
 This document complements [`Scientific_Evidence_Narrative_EN.md`](Scientific_Evidence_Narrative_EN.md) with **short question-and-answer blocks** for the main headline columns in Discovery outputs and in `validation_scientific_evidence_report.csv`. It does **not** duplicate the full semantics of `audit_flags`; for that, see §5 of the narrative and the methodology §4.4 in [`Draft_Paper_EG_Model_EN.md`](../academic/Draft_Paper_EG_Model_EN.md).
@@ -184,4 +191,3 @@ This document complements [`Scientific_Evidence_Narrative_EN.md`](Scientific_Evi
 ## Related reading
 
 - [`Scientific_Evidence_Narrative_EN.md`](Scientific_Evidence_Narrative_EN.md) — stable reading guide, plot semantics, and `audit_flags` discussion.
-- [`Scientific_Evidence_Narrative_PT.md`](Scientific_Evidence_Narrative_PT.md) — Portuguese mirror.

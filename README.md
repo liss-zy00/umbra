@@ -1,152 +1,229 @@
-> **[CRIANDO] Umbra2.** O guia abaixo é da versão atual (Umbra 1).
+# Umbra — How much of the "dark matter" in galaxies could magnetic fields explain?
 
-# E-G Rotation-Curve Pipeline — Software Guide
+Umbra is a personal research project. It takes the rotation curves of 175 galaxies and asks one
+quantitative question: **what share of the missing centripetal acceleration, usually attributed
+to dark matter, could the galaxies' own magnetic fields supply?**
 
-This repository implements a batch pipeline that fuses **SPARC** kinematics, **NED** coordinates, **Planck** polarization (HEALPix, memmap), and an **MHD magnetic-pressure** test of the **acceleration gap** per galaxy. Scientific motivation and equations are in [`docs/theory/EG_MODEL_THEORY_EN.md`](docs/theory/EG_MODEL_THEORY_EN.md) (PT: [`EG_MODEL_THEORY_PT.md`](docs/theory/EG_MODEL_THEORY_PT.md)); limitations of the ansatz are summarized in Section 5 of those theory files. For how to read pipeline outputs, see [`docs/results_interpretation/`](docs/results_interpretation/) (narratives and data guides). Theory files are not overwritten by runs.
+**Short answer: almost none.** With magnetic fields as they are actually measured, the share is
+about **0–1 %** of the dark-matter gap. Only very favourable assumptions push it to about **5 %**,
+and only in the outer disk.
+Details, caveats and how to reproduce every number are below.
 
-## Pipeline logic (data flow)
+---
 
-End-to-end flow from disk to reports:
+## 1. The question
 
-```text
-SPARC *_rotmod.dat
-    └─> SparcProvider.load_rotation_curve()
-            → DataFrame (R, V_obs, V_gas, V_disk, V_bulge, V_bar)
-            → Galaxy.rotation_dataframe
+Stars and gas in the outer parts of spiral galaxies orbit faster than the visible (baryonic) mass
+can explain. At each radius *r* the **acceleration gap** is
 
-SPARC_Lelli2016c.json
-    └─> SparcMorphologyProvider.load_morphology_lookup()
-            → morphology_class, SBdisk (for LSB proxy)
-
-NED (HTTP, optional)
-    └─> NedProvider.fetch_metadata(name)
-            → RA/Dec, z, distance hints → Galaxy fields
-
-sources/morphology/disk_position_angle_overlay.json (optional)
-    └─> merged into morphology lookup for disk-plane gradient / warn_no_pa
-
-sources/extragalactic_distances/*.csv (optional)
-    └─> EddProvider (bootstrap) → distance cross-checks when files exist
-
-Planck polarization FITS (memmap)
-    └─> PlanckProvider.initialize()  # headers, NSIDE, healpy readiness
-    └─> PlanckProvider.extract_stokes_qu_mean(RA, Dec)
-            → Stokes amplitudes (center + neighbor ring) → Discovery census + scenario grid
-
-PhysicsEngine (src/physics/engine.py)
-    └─> calculate_force_gap()   # SI accelerations, acceleration_gap
-    └─> calculate_magnetic_pressure_acceleration(...)  # MHD a_B = -∇u_B/ρ_ion column
-
-Pipeline orchestration (src/pipeline/)
-    └─> scenario_grid_runner, scenario_selector, metrics_builder
-    └─> galaxy_processor.process_sparc_file()
-
-Reporting
-    └─> ResultPersister / DataPersister → CSV, JSON, Markdown
-    └─> publication_bundle → per-galaxy PNGs under `galaxy_analysis/` + cohort PNGs under `graphs/population/`
+```
+gap(r) = V_obs²(r)/r − V_bar²(r)/r ,      V_bar² = V_gas² + Υ_disk V_disk² + Υ_bulge V_bulge²
 ```
 
-The entry point is [`src/main.py`](src/main.py): it adds the repo root to `sys.path` and calls `run_pipeline(parse_args())` from [`src/pipeline/runner.py`](src/pipeline/runner.py).
+The standard explanation is a halo of dark matter. The **E-G hypothesis** behind this project
+(see [`docs/theory/EG_MODEL_THEORY_EN.md`](docs/theory/EG_MODEL_THEORY_EN.md)) asks whether part of
+the gap could instead be a magnetic (Lorentz) force acting on the interstellar gas. Galaxies do
+have magnetic fields of a few microgauss, and in magnetohydrodynamics (MHD) the force per unit
+volume is
 
-## How to run (unified pipeline)
+```
+f = (∇×B)×B/μ₀ = −∇(B²/2μ₀)  +  (B·∇)B/μ₀
+              magnetic pressure   magnetic tension
+```
 
-Run from the **repository root** (paths such as `sources/` are relative to CWD). External scientific inputs live in [`sources/`](sources/), organised by provenance — `sources/sparc/` (Lelli+2016c rotation curves and morphology JSON), `sources/morphology/` (curated disk position angle supplement for deprojection), `sources/planck/` (Planck Legacy Archive thermal-dust polarisation maps), `sources/ned/` (NED/SIMBAD name-resolution config), and `sources/extragalactic_distances/` (EDD-style distance tables consumed by `edd_provider` when those CSVs are present). Each subdirectory has its own `README.md` with the canonical citation and the consumer module.
+The project is built as a **falsification test**: a "no" is reported with the same care as a "yes".
 
-Every `python src/main.py` invocation runs **both** phases in order: (1) **Discovery census** on the full `--galaxies` target set (`f_ion = 1.0`, physical Planck pixel scale, four `step_discovery/*.csv` files), then (2) **automatic pre-filter** (galaxies with blocking Discovery audits `fail_lat`, `fail_skipped_physics`, or `fail_ned_resolution` skip the grid), then (3) **9-scenario grid search** and full validation artefacts only for galaxies that passed the pre-filter. The console ends with one summary block. Column semantics: [`docs/results_interpretation/Data_Interpretation_Guide_EN.md`](docs/results_interpretation/Data_Interpretation_Guide_EN.md) and [`Data_Interpretation_Guide_PT.md`](docs/results_interpretation/Data_Interpretation_Guide_PT.md).
+## 2. Data
+
+| Data | Use | Source |
+|---|---|---|
+| SPARC rotation curves (175 galaxies) | `V_obs`, `V_gas`, `V_disk`, `V_bulge` per radius | Lelli, McGaugh & Schombert 2016, AJ 152, 157 |
+| Radio-synchrotron field profiles B(r) (18 galaxies, 7 usable) | measured total field strength along the radius | published papers, listed per row in [`sources/radio_synchrotron/b_field_profiles.csv`](sources/radio_synchrotron/b_field_profiles.csv) |
+| Regular-field measurements (6 galaxies) | share of the field that is large-scale and ordered (from Faraday rotation) | [`sources/radio_synchrotron/regular_field_ratios.csv`](sources/radio_synchrotron/regular_field_ratios.csv) |
+| Planck thermal-dust polarisation (HEALPix) | the original field estimate (see §6) | Planck Legacy Archive (not in git; see [`sources/planck/`](sources/planck/README.md)) |
+| NED, Cosmicflows distances, morphology | coordinates, distances, sample cuts | see [`sources/`](sources/README.md) |
+
+Stellar mass-to-light ratios follow the SPARC convention (Υ_disk = 0.5, Υ_bulge = 0.7 at 3.6 µm).
+
+## 3. The calculations
+
+### 3.1 Which part of the field can help
+
+Only a force that points **inward** can stand in for missing gravity.
+
+- **Pressure** `−dU/dr` (with `U = B²/2μ₀`) pushes **outward** wherever the field weakens with
+  radius, which is everywhere it has been measured. It makes the gap **larger**.
+- **Tension** of a field wound around the galaxy (azimuthal field) pulls **inward**:
+  `f_r = −dU/dr − 2U/r = −(1/r²) d(r²U)/dr`.
+- Only the **regular** (large-scale, coherent) field has net tension. The **turbulent**, tangled
+  field acts as an isotropic pressure `U/3`, which again pushes outward where it weakens.
+- A field `B ∝ 1/r`, the field around a current-carrying filament, has constant `r²U`. Its pressure
+  and tension cancel and it exerts **no force at all**.
+
+### 3.2 Test 1 — resolved radio field (forward test)
+
+For the 7 galaxies with a radially resolved radio field, the measured B(r) gives a magnetic
+acceleration at each radius. This is compared with the gap over the outer 20 % of the overlapping
+radii:
+
+```
+coverage = (−a_B,outward) / gap        (+1 = closes the gap, 0 = nothing, < 0 = makes it worse)
+```
+
+Code: [`src/physics/resolved_field.py`](src/physics/resolved_field.py),
+[`src/pipeline/resolved_field_runner.py`](src/pipeline/resolved_field_runner.py).
+
+### 3.3 Test 2 — the weakest field that would close the gap (inverse test)
+
+For every SPARC galaxy, the force balance for an azimuthal field gives a first-order equation:
+
+```
+d(r²U)/dr = r² ρ_gas(r) gap(r)
+```
+
+Its smallest non-negative solution is a **lower bound** on the field that would explain the whole
+gap. The gas density comes from SPARC's `V_gas` (helium included), placed in a layer of
+half-thickness h = 1 kpc. That thickness is generous: thinner gas is denser and needs a stronger
+field.
+
+Because the equation is exact between any two radii, the **share of the gap** that a given field
+explains is
+
+```
+share = Σ min(Δ(r²U), ΔI) / Σ ΔI ,      I(r) = ∫ r² ρ_gas gap dr
+```
+
+Each interval is capped at what it needs, so excess support where there is little gas cannot
+cover a deficit elsewhere. The share is computed three ways:
+
+- **total field**, treated as if all of it were regular. This was the first, generous version.
+- **regular field only**: `B_reg = (B_reg/B_tot) × B_tot`, the only part with tension.
+- **regular + tangled**: regular tension plus the outward pressure of the turbulent rest.
+
+Code: [`src/physics/required_field.py`](src/physics/required_field.py),
+[`src/pipeline/required_field_runner.py`](src/pipeline/required_field_runner.py). Derivations:
+theory §3.6 and §5.9.
+
+## 4. Results
+
+### 4.1 Measured fields
+
+- Total field at the outer edge of the radio data: median **7.8 µG**, with a scale length of
+  ~13–57 kpc (median 29 kpc).
+- Regular / total field (Faraday rotation, 6 galaxies): median **0.11**, range 0.03–0.39. In
+  energy, the regular field is only about **1 %** of the magnetic energy.
+- M31 and M33: regular field ~2 µG, measured only out to ~14 kpc (M31) and ~7.5 kpc (M33). There
+  are no measurements of the regular field at 20–40 kpc, where the dark matter dominates.
+
+### 4.2 Test 1 — resolved field (9 profiles, 7 galaxies)
+
+| Geometry | Median coverage | Sign |
+|---|---:|---|
+| Pressure only | −3.0 % | outward (worse) in 8 of 9 |
+| Azimuthal (total field treated as ordered) | +3.4 % | inward in 9 of 9 |
+| Isotropic tangled | −1.0 % | outward in 8 of 9 |
+
+### 4.3 Test 2 — required field (173 of 175 galaxies with a positive outer gap)
+
+| Quantity | Median (p16–p84) |
+|---|---|
+| Field needed to close the gap at the last radius, whole disk | **12.2 µG** (5.8–21.9) |
+| Field needed, outer disk only | **10.2 µG** (4.3–16.8) |
+| Same with the theory's own spherical gas density | 4.5 µG (dilutes the disk; too low) |
+| Alfvén speed the field would need, `√(gap·r)` | **85 km/s** (47–155), against ~10 km/s observed |
+| Magnetic energy needed / turbulent gas energy | **73×** (22–241) |
+
+**Share of the outer-disk gap** explained by a typical measured field (7.8 µG):
+
+| Field in the outer disk | Total field | Regular only | Regular + tangled |
+|---|---:|---:|---:|
+| Held constant out to the last radius (upper bound) | 33 % | **0.4 %** | 0.4 % |
+| Decaying as measured | 16 % | **0.2 %** | **−2.4 %** |
+| Same, with the largest measured regular/total ratio (0.39) | — | 2.5–5.3 % | 0.5–5.3 % |
+
+Inside the radio range, with each galaxy's own measured profile, the regular field explains
+0.01–0.5 % of the gap (0.1–6 % with ratio 0.39).
+
+Full tables per galaxy: [`results/required_field/required_field_report.md`](results/required_field/required_field_report.md),
+[`results/required_field_ratio039/required_field_report.md`](results/required_field_ratio039/required_field_report.md),
+[`results/resolved_field/resolved_field_report.md`](results/resolved_field/resolved_field_report.md).
+
+## 5. Conclusions
+
+1. **Magnetic fields explain about 0–1 % of the dark-matter gap.** Only the regular field can pull
+   gas inward, and it carries about 1 % of the magnetic energy. The turbulent part, and the
+   pressure of any field that weakens outward, push the other way.
+2. **Closing the gap would take ~10–12 µG of ordered field in the outer disk.** That is several
+   times the regular fields measured anywhere (~0.5–2.5 µG), with ~70 times the energy of the gas
+   turbulence. Gas that thin cannot hold such a field in place.
+3. **The filament field of the original hypothesis (`B ∝ 1/r`) is force-free.**
+4. **The magnetic force acts on gas only, not on stars.** Even a large magnetic effect would leave
+   the stellar rotation unexplained.
+5. **One loophole remains open.** No one has measured the regular field at 20–40 kpc. A
+   non-decaying regular field of ~3 µG there would raise the share to ~5 %; closing the gap would
+   take ~10 µG. Rotation-measure
+   grids of background radio sources behind nearby disks (LOFAR, SKA) can close this question.
+   The code here only needs the new numbers.
+
+These conclusions agree with the literature since the 1990s: Battaner et al. (1992, *Nature*)
+proposed magnetic support; [Sánchez-Salcedo & Reyes-Ruiz 2004](https://arxiv.org/abs/astro-ph/0402022)
+bounded it at ≲ 10–20 km/s; [Elstner, Beck & Gressel 2014](https://arxiv.org/abs/1407.6998) found
+the field likely *impedes* rotation; and [Ruiz-Granados et al. 2010](https://arxiv.org/abs/1010.0270)
+(M31) and [Khademi et al. 2023](https://arxiv.org/abs/2205.09069) (NGC 6946) still need dark
+matter. We found no previous study that computes the minimum field across the full SPARC sample
+and separates the regular field measured by Faraday rotation. A web search cannot prove there is
+none.
+
+## 6. History: corrections made in December 2026
+
+The first version of the pipeline estimated the field from Planck polarisation and reported much
+larger numbers. A review found these problems, all now fixed:
+
+| # | Problem | Fix |
+|---|---|---|
+| 1 | The Planck beam (5′) is 4.7–78 kpc at the galaxies' distances, wider than the disks, so it mostly measures the **Milky Way** | beam gate `fail_beam_unresolved`; the radio tests above measure the galaxy itself |
+| 2 | Field strength in µG was set by the CMB anchor by construction | band test switched off on that path (`warn_b_anchored`) |
+| 3 | One gradient per galaxy, so the "radial profile" was just 1/ρ_gas | Pearson shape test only where the field is resolved |
+| 4 | The sign was ignored (absolute ratio) | signed coverage; outward forces count as negative |
+| 5 | Free knobs (ionisation fraction 0.1–10 %, Δx) with the best-matching scenario selected | f_ion = 1 (gas is coupled), physical Δx, scenario fixed in advance |
+| 6 | Stellar mass-to-light Υ = 1 made the gap negative in massive spirals | SPARC convention Υ_disk = 0.5, Υ_bulge = 0.7 |
+| 7 | The total field was treated as if all of it were regular | regular/total ratio from Faraday-rotation measurements |
+
+The Planck outputs under `results/galaxy_analysis/`, `results/graphs/`, `results/grid_results/`,
+`results/step_discovery/` and `results/step_validation/`, and the documents in `docs/academic/`,
+`docs/educational/` and `docs/results_interpretation/`, **predate these corrections**. They are
+kept for the record. Rerunning the Planck path needs the Planck FITS maps (not in git).
+
+## 7. Reproduce
 
 ```bash
-conda activate dark-matter   # or: conda run -n dark-matter --no-capture-output python ...
+python -m venv .venv && . .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+python -m pytest tests -q
 
-# ``healpy`` must be importable in the active environment: when a Planck FITS is found,
-# ``PlanckProvider.initialize()`` raises ``RuntimeError`` if healpy is missing (avoids silent NaN runs).
-
-# ------------------------------------------------------------------
-# UNIFIED PIPELINE — Discovery census + grid (pre-filtered) + reports
-# ------------------------------------------------------------------
-python src/main.py                                              # ALL galaxies (~175)
-python src/main.py --galaxies default                           # 10 control galaxies
-python src/main.py --galaxies NGC3741                           # ONE galaxy (debug)
-python src/main.py --galaxies NGC3741 DDO154 NGC2403            # explicit list
-python src/main.py --logs --galaxies NGC3741                   # verbose per-galaxy logs (disables tqdm redraws)
+python -m src.resolved_field                        # Test 1  → results/resolved_field/
+python -m src.required_field                        # Test 2  → results/required_field/
+python -m src.required_field --regular-ratio 0.39 --output-dir results/required_field_ratio039
 ```
 
-- **`--galaxies`**: which galaxies to process. Use the literal `all` (full SPARC folder scan), `default` (subset matched against `DEFAULT_CONTROL_GALAXIES` after name normalization), or one or more explicit galaxy names (e.g. `NGC3741 DDO154`). Presets cannot be mixed with names. Defaults to `all`.
-- **`--logs`**: print per-galaxy provenance (SPARC / morphology / NED / Planck, Unicode rule banner) and verbose provider chatter; **disables tqdm** progress bars so log lines are not interleaved with bar redraws.
+The radio tests need only the files in `sources/`. The original Planck pipeline
+(`python src/main.py`) also needs the Planck FITS maps and `healpy`. `healpy` does not build on
+Windows, so use Linux, macOS or Docker there. Its operator guide is
+[`docs/SOFTWARE_GUIDE.md`](docs/SOFTWARE_GUIDE.md).
 
-### Optional 3D toy-disk renders (PyVista)
+## 8. Repository layout
 
-Pedagogical PNGs from per-galaxy ``*_analysis.csv`` (graphic composition — not N-body / not self-consistent Poisson+MHD). Use either the stand-alone module or optional flags on the unified pipeline:
-
-```bash
-python -m src.visualization --galaxies DDO154 --project-root .
-python -m src.visualization --galaxies auto --max-n 8 --tier reliable --viz-comparison --wim-rings --gap-glyphs
-python src/main.py --galaxies DDO154 --viz-galaxies DDO154 --viz-wim-rings --viz-gap-glyphs
+```
+src/physics/       force balance, gas density, resolved and required field
+src/providers/     SPARC, NED, Planck, radio-field and distance readers
+src/pipeline/      runners for the Planck pipeline and the two radio tests
+sources/           input data with provenance READMEs
+results/           outputs (see §6 for which are current)
+docs/theory/       the model and its limits (EG_MODEL_THEORY_EN.md)
+tests/             physics-consistency and pipeline tests
 ```
 
-Flag naming: the stand-alone module uses ``--gap-glyphs``, ``--wim-rings``, ``--streamlines``, ``--manifest`` (no ``viz_`` prefix). The unified ``python src/main.py`` mirror flags are prefixed with ``--viz-`` (e.g. ``--viz-gap-glyphs``).
+## License
 
-- **`python -m src.visualization`**: ``--galaxies auto`` reads ``validation_reliable.csv`` or, with ``--tier evidence``, ``validation_scientific_evidence_report.csv``; ``--max-n`` caps the list (default ``12`` from ``VIZ_DISPLAY`` in ``src/config/thresholds.py``). ``--gap-glyphs``, ``--wim-rings``, ``--streamlines``, ``--manifest`` mirror the in-process renderer.
-- **`--viz-galaxies` … on `python src/main.py`**: runs **after** README regeneration when PyVista is importable; otherwise prints a skip notice. Pair with ``--viz-comparison``, ``--viz-wim-rings``, ``--viz-gap-glyphs``, ``--viz-streamlines``, ``--viz-tier``, ``--viz-max``, ``--viz-manifest``, ``--viz-output-dir`` as needed.
-
-## SOLID-oriented layout
-
-| Layer | Responsibility | Key modules |
-|-------|----------------|-------------|
-| **Providers** | I/O to external or packaged data only; no science policy | `src/providers/sparc.py`, `planck.py`, `ned.py`, `edd_provider.py` |
-| **Physics** | SI kinematics, MHD acceleration, statistics | `src/physics/engine.py`, `statistics.py` |
-| **Pipeline** | Orchestration, thresholds, scenario grid, CSV shapes | `src/pipeline/*.py` |
-| **Reporting** | Persistence and plots; no change to physics numerics | `src/reporting/persistence.py`, `exporter.py`, `plotting.py`, `narrative.py` |
-
-- **Single Responsibility**: e.g. `PlanckProvider` never writes `results/`; `DataPersister` never queries NED.
-- **Open/Closed**: new providers can be swapped via `PipelineDependencies` in tests.
-- **Dependency inversion**: the pipeline depends on provider interfaces, not on FITS layout details (those stay inside `PlanckProvider`).
-
-## Physical basis (summary)
-
-At each radius, `centripetal_acceleration` from `V_obs` exceeds `baryonic_acceleration` from `V_bar`; their difference is **`acceleration_gap`**. The engine estimates an MHD-style **magnetic pressure** acceleration `magnetic_pressure_acceleration` (not single-particle `q v × B`). See [`docs/theory/EG_MODEL_THEORY_EN.md`](docs/theory/EG_MODEL_THEORY_EN.md) §2 (the MHD bridge) and §3 (mathematical implementation; PT mirror: [`EG_MODEL_THEORY_PT.md`](docs/theory/EG_MODEL_THEORY_PT.md)).
-
-Core formulas in code:
-
-- `u_B = B² / (2 μ₀)`
-- `Δu_B = u_B(neighbors) − u_B(center)` on the sky map
-- `magnetic_pressure_gradient ≈ Δu_B / Δx` with `Δx` from the scenario grid (kpc → m)
-- `magnetic_pressure_acceleration = −(magnetic_pressure_gradient) / ρ_ion_eff`
-
-**Scale-mixing caveat:** HEALPix neighbors are separated by ~arcminutes on the sky; `scenario_gradient_scale_kpc` sets a disk spatial step. This is documented as exploratory.
-
-### CMB anchoring (dimensionful scale)
-
-Stokes amplitudes map to Tesla via `√(2 μ₀ u_ref)` with `u_ref = ENERGY_DENSITY_CMB` in `src/physics/engine.py`. This is a **calibration anchor**, not a claim that disk fields originate in the CMB.
-
-## Morphology and LSB proxy
-
-Hubble stage `T` from the JSON maps to `morphology_class`. Photometric LSB uses `SBdisk_solLum_pc2 < 100` (solar luminosities per pc²) for evidence filtering.
-
-## Grid search
-
-Nine scenarios: `scenario_gradient_scale_kpc` ∈ {0.05, 0.1, 0.5} kpc, `scenario_ionization_fraction` ∈ {0.001, 0.01, 0.1}. Among **reliable** scenarios, the best minimizes `|log10(theoretical_gap_coverage_ratio)|` toward unity.
-
-## Outputs (under `results/`)
-
-- `step_validation/` — population tables after the grid: `validation_all.csv` (all grid entrants), `validation_reliable.csv` / `validation_not_reliable.csv` (same schema, partitioned on `validation_is_reliable`), `validation_scientific_evidence_report.csv` (**supreme** cohort: best grid **plus** merged Discovery columns; headline ratio is always CMB-anchored), `validation_anchor_sensitivity_sweep.csv` (CMB vs turbulent-equipartition sensitivity), `validation_consistency_audit.md` (bias audit; re-reads `galaxy_analysis` JSON).
-- `grid_results/` — one CSV per (scale, ion) scenario (galaxies that passed the Discovery pre-filter only)
-- `step_discovery/` — `discovery_all.csv` / `discovery_reliable.csv` / `discovery_not_reliable.csv` / `discovery_cohort_rho_band.csv` — four per-galaxy tables from **Phase 1** (always written). All carry the headline column `required_density_for_match` (kg/m³, median over underperforming shells), the SI `delta_r_m`, the deprecated duplicate column `median_required_density_for_match_kg_m3` (same value as `required_density_for_match`), and `convergence_ratio_to_wim`. `discovery_reliable` is the `discovery_is_reliable == True` subset; `discovery_not_reliable` is its complement; `discovery_cohort_rho_band` applies the dynamic ±30% band around the reliable-subset median of `required_density_for_match` (internal-consistency list; see `ResultPersister.DISCOVERY_ELITE_BAND_*`). The `step_` prefixes keep phase folders adjacent when sorted.
-- `graphs/population/` — cohort diagnostic PNGs (Discovery + validation CSVs), written automatically at the end of a full pipeline run.
-- `galaxy_analysis/{`validation_scientific_evidence`|`validation_reliable`|`validation_not_reliable`}/<NAME>/` — per-galaxy CSV, JSON summary, and (for reliable / evidence tiers) publication PNGs (force, RAR, signed accelerations) after the run. **Phase 2 — Validation** writes per-galaxy CSV and JSON under this tree once the best grid scenario is known; **Phase 3 — Graphs** runs `publication_bundle` for cohort PNGs under `results/graphs/population/` and per-galaxy publication figures where the pipeline tier allows PNG export. Galaxies with `validation_is_reliable == True` start under `validation_reliable/`; those that appear in `validation_scientific_evidence_report.csv` are then moved to `validation_scientific_evidence/` (same artefacts). All other grid entrants use `validation_not_reliable/` (CSV+JSON only in normal runs — no per-galaxy PNG pass).
-- column semantics: this README (Outputs section) is the operational dictionary; the physics behind each column is in [`docs/theory/EG_MODEL_THEORY_EN.md`](docs/theory/EG_MODEL_THEORY_EN.md) §3 (PT: [`EG_MODEL_THEORY_PT.md`](docs/theory/EG_MODEL_THEORY_PT.md))
-
-## Reliability audit (`audit_flags`)
-
-Every per-galaxy summary and every scenario row carries a structured `audit_flags` list. Codes prefixed with `fail_` block ``validation_is_reliable`` (and, on scenario rows, mark ``is_reliable`` false); codes prefixed with `warn_` are **non-blocking** provenance diagnostics and may appear even when the galaxy is validation-reliable. Blocking codes spell out **exactly which gates failed**: `fail_lat` (foreground latitude), `fail_reliable_fraction` (too few shells survived the per-shell outlier gate), `fail_density_clamped` (gas-density floor dominates), `fail_stellar` (stellar gravity dominates), `fail_skipped_physics` (engine could not produce a_B), `fail_inclination` (galaxy inclination too low), `fail_calibration` (Stokes reference fell back to the emergency value). Non-blocking warnings: `warn_b_band` (inferred `|B|` outside the 0.1–100 µG plausibility band), `warn_no_pa` (no curated position angle — engine fell back to the axisymmetric gradient), `warn_pure_pressure` (irregular / BCD morphology — magnetic-tension toy collapses to zero), `warn_btfr_outlier` (galaxy lies more than 0.5 dex from the McGaugh+2012 BTFR ridge). Per-scenario CSV rows expose a derived `is_reliable` boolean; the galaxy-level inventory uses `validation_is_reliable` (see `validation_all.csv` in `step_validation/`); Discovery census rows use `discovery_is_reliable`. In all cases `audit_flags` is the source of truth.
-
-Visualization for the latest run: per-galaxy PNGs sit under ``galaxy_analysis/`` next to each galaxy's CSV/JSON; cohort panels live under ``results/graphs/population/`` (built from the step_* CSVs).
-
-## Tests
-
-Pytest uses `tmp_path` for all generated files. Run:
-
-```bash
-pytest tests/ -q --cov=src --cov-fail-under=75
-```
-
-Planck-heavy tests require **healpy** in the environment.
+MIT; see [LICENSE](LICENSE). The input catalogues remain under their original terms; cite the
+sources listed in §2 and in `sources/` when you use them.

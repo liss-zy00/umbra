@@ -1,5 +1,12 @@
 # How to Read the E-G Pipeline Results
 
+> **Superseded (December 2026).** This document was written for the first version of the
+> pipeline: a Planck-only magnetic field, the magnitude ratio `|a_B|/|Δa|` and an ionisation-fraction
+> grid. A review in December 2026 found that the Planck beam is wider than the target disks (so
+> that path measures the Milky Way), fixed five further problems, and added two tests that use
+> fields measured in the galaxies themselves. The current method, numbers and conclusions are in
+> the [README](../../README.md). This file is kept for the record and is no longer maintained.
+
 > **Purpose.** This document is the **stable reading guide** for the
 > artefacts produced by the pipeline (the per-galaxy CSV summary, the
 > publication figure bundle under `results/graphs/population/` and co-located per-galaxy PNGs under `results/galaxy_analysis/`, and the per-galaxy `audit_flags` list). The module
@@ -7,8 +14,7 @@
 > explains *what each column means*, *how to read each plot*, and *what
 > conclusions are licensed by each combination of values*. It deliberately
 > avoids freezing per-galaxy numbers from any single execution.
-> **Portuguese version:** [`Scientific_Evidence_Narrative_PT.md`](Scientific_Evidence_Narrative_PT.md).
-> **Column Q&A (headline fields):** [`Data_Interpretation_Guide_EN.md`](Data_Interpretation_Guide_EN.md) / [`Data_Interpretation_Guide_PT.md`](Data_Interpretation_Guide_PT.md).
+> **Column Q&A (headline fields):** [`Data_Interpretation_Guide_EN.md`](Data_Interpretation_Guide_EN.md).
 
 ---
 

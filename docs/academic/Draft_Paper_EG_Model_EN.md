@@ -1,11 +1,17 @@
 # A Falsifiable Magnetohydrodynamic Test for Galactic Rotation-Curve Anomalies: The E-G Model
 
+> **Superseded (December 2026).** This document was written for the first version of the
+> pipeline: a Planck-only magnetic field, the magnitude ratio `|a_B|/|Δa|` and an ionisation-fraction
+> grid. A review in December 2026 found that the Planck beam is wider than the target disks (so
+> that path measures the Milky Way), fixed five further problems, and added two tests that use
+> fields measured in the galaxies themselves. The current method, numbers and conclusions are in
+> the [README](../../README.md). This file is kept for the record and is no longer maintained.
+
 > **Status: working draft.** Structural template for a future submission to a
 > peer-reviewed venue (e.g. MNRAS or A&A). The numerical results that populate
 > §Methodology and any future Results section are produced by the open-source
 > pipeline in this repository; they are not embedded here so that the draft
-> stays decoupled from any individual execution. The Portuguese version is at
-> [`Draft_Paper_EG_Model_PT.md`](Draft_Paper_EG_Model_PT.md).
+> stays decoupled from any individual execution.
 
 ---
 

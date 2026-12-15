@@ -1,11 +1,17 @@
 # The E-G Model — A Technical, Plain-Language Exposition
 
+> **Superseded (December 2026).** This document was written for the first version of the
+> pipeline: a Planck-only magnetic field, the magnitude ratio `|a_B|/|Δa|` and an ionisation-fraction
+> grid. A review in December 2026 found that the Planck beam is wider than the target disks (so
+> that path measures the Milky Way), fixed five further problems, and added two tests that use
+> fields measured in the galaxies themselves. The current method, numbers and conclusions are in
+> the [README](../../README.md). This file is kept for the record and is no longer maintained.
+
 > **Audience.** Readers with general scientific literacy but without a
 > background in plasma physics or galactic dynamics. The text is technical
 > in vocabulary but linear in exposition: each section introduces only what
 > the next one needs. Metaphors are deliberately avoided; analogies, when
 > used, are physical.
-> **Portuguese version:** [`Simplified_Theory_PT.md`](Simplified_Theory_PT.md).
 > **Formal version (with full mathematics):** [`../theory/EG_MODEL_THEORY_EN.md`](../theory/EG_MODEL_THEORY_EN.md).
 
 ---
